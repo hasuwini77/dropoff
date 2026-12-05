@@ -53,6 +53,11 @@ local offset, seenCurrent, seenCompact = 0, nil, nil
 -- Construction
 ---------------------------------------------------------------------------
 
+-- Above the widgets: their scripts colour their own text.
+local function Colour(fontString, colour)
+    fontString:SetTextColor(colour[1], colour[2], colour[3])
+end
+
 local function SavePosition()
     local point, _, relativePoint, x, y = frame:GetPoint(1)
     if point and type(DropOffDB) == "table" then
@@ -309,10 +314,6 @@ end
 ---------------------------------------------------------------------------
 -- Rendering
 ---------------------------------------------------------------------------
-
-local function Colour(fontString, colour)
-    fontString:SetTextColor(colour[1], colour[2], colour[3])
-end
 
 local function Where(quest, plan)
     local target = quest.target

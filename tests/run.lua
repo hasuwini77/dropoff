@@ -1077,6 +1077,24 @@ test("+N more opens the rest of a section, and Show less closes it", function()
     eq(orphanRows(), 4, "back to four")
 end)
 
+test("the pointer over a fold line lights it, without an error", function()
+    Scene()
+    for id = 620, 626 do
+        world.items[id] = { name = "Odd Trinket " .. id, class = 12 }
+        Put(id, 1)
+    end
+    local ns = Load()
+    ns.Toggle()
+    local toggle = ns.UI.Toggles()[1]
+    check(toggle, "a fold line")
+    local seen
+    function toggle.label:SetTextColor(r, g, b) seen = { r, g, b } end
+    toggle.scripts.OnEnter(toggle)
+    eq(seen and seen[2], 0.82, "gold under the pointer")
+    toggle.scripts.OnLeave(toggle)
+    eq(seen and seen[2], 0.5, "grey again after")
+end)
+
 test("an item shared by two finished quests frees its slots once", function()
     Scene()
     world.db.quests[3].objectives = { nil, nil, { { 100 } } }
