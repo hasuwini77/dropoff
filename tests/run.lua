@@ -1255,6 +1255,19 @@ test("nearly full with no hand-in that frees a slot: the order stays the quickes
     check(not HasLabel(ns, ns.L.READY_ITEMS_FIRST), "no note")
 end)
 
+test("nearly full with every hand-in holding items: the quickest first, and no note", function()
+    Scene()
+    table.remove(world.quests, 3)   -- Report, the only one holding nothing
+    for _ = 1, 6 do Put(900, 20) end
+    local ns = Load()
+    ns.Toggle()
+    local plan = ns.state.plan
+    eq(plan.free, 4, "nearly full")
+    eq(Titles(plan.ready), "Pelts,Letter,Tusks", "by distance")
+    check(not plan.itemsFirst, "nothing was moved ahead")
+    check(not HasLabel(ns, ns.L.READY_ITEMS_FIRST), "so the window does not say so")
+end)
+
 test("the threshold is the bag alert's, when it was changed", function()
     ReportNextDoor()
     local ns = Load()

@@ -227,7 +227,8 @@ function Plan.Build()
         end
     end
     local threshold = type(DropOffDB) == "table" and tonumber(DropOffDB.alertFree) or NEARLY_FULL
-    itemsFirst = readyWithItems > 0 and free <= threshold
+    -- Only when that changes the order: some hand-ins hold items, some none.
+    itemsFirst = free <= threshold and readyWithItems > 0 and readyWithItems < #ready
     table.sort(ready, ByRoute)
     table.sort(progress, BySlots)
     -- A mark for a quest that left the log while the addon was off would set
