@@ -1619,6 +1619,108 @@ test("the window lists every section", function()
     check(DropOffFrame.height and DropOffFrame.height > 200, "window grows with its content")
 end)
 
+-- The row drawn for a quest or an item, by its title.
+local function RowTitled(ns, title)
+    for _, row in ipairs(ns.UI.Rows()) do
+        if row.data.title == title then return row end
+    end
+end
+
+-- What the tooltip of a row says, line by line.
+local function TooltipOf(row)
+    local out = {}
+    function GameTooltip:AddLine(text) out[#out + 1] = text end
+    row.scripts.OnEnter(row)
+    return out
+end
+
+local function Has(list, text)
+    for _, value in ipairs(list) do
+        if value == text then return true end
+    end
+    return false
+end
+
+-- The label lines of the window, in order.
+local function Notes(ns)
+    local out = {}
+    for _, line in ipairs(ns.UI.Lines(ns.state.plan, ns.UI.IsCompact())) do
+        if line.kind == "label" then out[#out + 1] = line.text end
+    end
+    return out
+end
+
+test("the tooltip of a quest lists every objective, done or not", function()
+    Scene()
+    world.quests[4].objectives = {
+        { "Scorpid Tail: 1/6", "item", false },
+        { "Venom Sac: 2/2", "item", true },
+        { "", "event", false },
+    }
+    local ns = Load()
+    ns.Toggle()
+    local tip = TooltipOf(RowTitled(ns, "Tails"))
+    check(Has(tip, ns.L.TIP_OBJECTIVES), "a heading for the objectives")
+    check(Has(tip, "Scorpid Tail: 1/6"), "the one still to do")
+    check(Has(tip, "Venom Sac: 2/2"), "the one already done")
+    check(not Has(tip, ""), "an objective with no text is left out")
+    check(Has(tip, ns.L.TIP_DETAIL), "and it says a click opens the detail")
+
+    tip = TooltipOf(RowTitled(ns, "Pelts"))
+    check(Has(tip, "Wolf Pelt: 8/8"), "a finished quest lists its objectives too")
+    check(Has(tip, ns.L.TIP_PINNED) or Has(tip, ns.L.TIP_CLICK), "with the hint of a hand-in")
+end)
+
+test("a click on a quest in progress lists what is left to do, and what it holds", function()
+    Scene()
+    world.quests[4].objectives = {
+        { "Scorpid Tail: 1/6", "item", false },
+        { "Venom Sac: 2/2", "item", true },
+        { "", "event", false },
+    }
+    local ns = Load()
+    ns.Toggle()
+    check(not Has(Notes(ns), "  Scorpid Tail: 1/6"), "closed at first")
+    local before = #Notes(ns)
+
+    RowTitled(ns, "Tails"):Click()
+    local notes = Notes(ns)
+    check(Has(notes, "  Scorpid Tail: 1/6"), "the objective still to do")
+    check(not Has(notes, "  Venom Sac: 2/2"), "not the one already done")
+    check(Has(notes, "  " .. ns.L.DETAIL_ITEM:format("Scorpid Tail", 1)), "and the item it holds, with its count")
+    eq(#notes, before + 2, "two lines, none for the objective with no text")
+    eq(ns.state.pinned, nil, "a quest in progress is never the target")
+    eq(LiveWaypoints()[1].title, "Pelts (Tanner)", "the arrow has not moved")
+    check(Has(TooltipOf(RowTitled(ns, "Tails")), ns.L.TIP_DETAIL_HIDE), "the tooltip now says a click hides it")
+
+    Advance(10)
+    check(Has(Notes(ns), "  Scorpid Tail: 1/6"), "it stays open through the refreshes")
+    RowTitled(ns, "Tails"):Click()
+    eq(#Notes(ns), before, "a second click closes it")
+end)
+
+test("the hand-in the arrow points at lists the items it takes", function()
+    Scene()
+    local ns = Load()
+    ns.Toggle()
+    local pelts = "  " .. ns.L.DETAIL_ITEM:format("Wolf Pelt", 8)
+    local tusks = "  " .. ns.L.DETAIL_ITEM:format("Boar Tusk", 4)
+    check(Has(Notes(ns), pelts), "the items of the current hand-in")
+    check(not Has(Notes(ns), tusks), "not those of the others")
+    RowTitled(ns, "Tusks"):Click()
+    check(Has(Notes(ns), tusks), "a click on another hand-in shows its items")
+    check(not Has(Notes(ns), pelts), "and no longer the first one's")
+end)
+
+test("the tooltip of a leftover item has its whole line", function()
+    Scene()
+    world.items[601] = { name = "Old Token", class = 12 }
+    Put(601, 2)
+    local ns = Load()
+    ns.Toggle()
+    check(Has(TooltipOf(RowTitled(ns, "Old Token")), ns.L.ORPHAN_LEFTOVER), "the advice the row may cut short")
+end)
+
 test("nothing to turn in", function()
     NewWorld()
     local ns = Load()

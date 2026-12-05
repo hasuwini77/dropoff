@@ -60,6 +60,9 @@ local function SetFolded(section, folded)
     if type(DropOffCharDB.folded) ~= "table" then DropOffCharDB.folded = {} end
     DropOffCharDB.folded[section] = folded and true or false
 end
+-- Quests in progress the player clicked: what is left to do is listed
+-- under their row. Kept for the session only, by quest ID.
+local detail = {}
 -- Lines scrolled past at the top, and what they were counted for.
 local offset, seenCurrent, seenCompact = 0, nil, nil
 
@@ -104,6 +107,22 @@ local function ShowTooltip(row)
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     GameTooltip:AddLine(data.title, 1, 0.82, 0)
     if data.where then GameTooltip:AddLine(data.where, 1, 1, 1, true) end
+    -- Every objective of the quest, whole: the finished ones in green.
+    local headed = false
+    for _, objective in ipairs(data.objectives or {}) do
+        if objective.text ~= "" then
+            if not headed then
+                headed = true
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddLine(L.TIP_OBJECTIVES, 0.6, 0.6, 0.6)
+            end
+            if objective.finished then
+                GameTooltip:AddLine(objective.text, 0.35, 0.9, 0.45, true)
+            else
+                GameTooltip:AddLine(objective.text, 1, 1, 1, true)
+            end
+        end
+    end
     if data.items and #data.items > 0 then
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine(L.TIP_ITEMS, 0.6, 0.6, 0.6)
@@ -111,9 +130,9 @@ local function ShowTooltip(row)
             GameTooltip:AddLine(L.TIP_ITEM_LINE:format(item.name, item.count, item.slots), 1, 1, 1)
         end
     end
-    if data.hint then
+    if data.hints and #data.hints > 0 then
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(data.hint, 0.35, 0.9, 0.45)
+        for _, hint in ipairs(data.hints) do GameTooltip:AddLine(hint, 0.35, 0.9, 0.45) end
     end
     GameTooltip:Show()
 end
@@ -184,7 +203,19 @@ local function NewRow()
     row:SetScript("OnEnter", ShowTooltip)
     row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     row:SetScript("OnClick", function(self)
-        if self.data and self.data.questID and self.data.canPin then ns.Pin(self.data.questID) end
+        local data = self.data
+        if not data or not data.questID then return end
+        if data.canPin then
+            ns.Pin(data.questID)
+        elseif data.detail then
+            detail[data.questID] = not detail[data.questID] or nil
+            if ns.state.plan then UI.Render(ns.state.plan) end
+        else
+            return
+        end
+        -- The row was redrawn under the pointer: its tooltip says the new state.
+        if GameTooltip then GameTooltip:Hide() end
+        if self:IsShown() and self:IsMouseOver() then ShowTooltip(self) end
     end)
     return row
 end
@@ -410,6 +441,13 @@ function UI.Lines(plan, compact)
         if lift then note("  " .. L.WALK_LIFT) end
     end
 
+    -- The quest items of a quest, one line each, under its row.
+    local function held(quest)
+        for _, item in ipairs(quest.items) do
+            note("  " .. L.DETAIL_ITEM:format(item.name, item.count), SOFT)
+        end
+    end
+
     local function readyRow(quest)
         local pinned = ns.state.pinned == quest.id
         lines[#lines + 1] = {
@@ -420,8 +458,8 @@ function UI.Lines(plan, compact)
             sub = Where(quest, plan), where = Where(quest, plan),
             right = DistanceLabel(quest.target),
             badge = quest.slots > 0 and L.SLOTS:format(quest.slots) or "", badgeColour = GREEN,
-            items = quest.items,
-            hint = quest.target and (pinned and L.TIP_PINNED or L.TIP_CLICK) or nil,
+            items = quest.items, objectives = quest.objectives,
+            hints = { quest.target and (pinned and L.TIP_PINNED or L.TIP_CLICK) or nil },
         }
     end
 
@@ -473,7 +511,12 @@ function UI.Lines(plan, compact)
         for index = 1, shownOf(section, #list) do
             local quest = list[index]
             readyRow(quest)
-            if plan.current == quest.id then route(quest) end
+            -- The hand-in the arrow points at: how to get there, and what
+            -- it takes out of the bags.
+            if plan.current == quest.id then
+                route(quest)
+                held(quest)
+            end
         end
         more(section, #list)
     end
@@ -484,13 +527,25 @@ function UI.Lines(plan, compact)
         header(L.SECTION_PROGRESS:format(#plan.progress))
         for index = 1, shownOf("progress", #plan.progress) do
             local quest = plan.progress[index]
+            local open = detail[quest.id]
             lines[#lines + 1] = {
                 kind = "row", height = ROW_HEIGHT, dim = true,
+                questID = quest.id, detail = true,
                 icon = QuestIcon(quest), title = quest.title, titleColour = WHITE,
                 sub = L.PROGRESS:format(quest.done, quest.need),
                 right = "", badge = tostring(quest.slots), badgeColour = GREY,
-                items = quest.items,
+                items = quest.items, objectives = quest.objectives,
+                hints = { open and L.TIP_DETAIL_HIDE or L.TIP_DETAIL },
             }
+            -- Clicked: what is left to do, then what it already holds.
+            if open then
+                for _, objective in ipairs(quest.objectives) do
+                    if not objective.finished and objective.text ~= "" then
+                        note("  " .. objective.text, WHITE)
+                    end
+                end
+                held(quest)
+            end
         end
         more("progress", #plan.progress)
     end
@@ -499,10 +554,12 @@ function UI.Lines(plan, compact)
         header(L.SECTION_ORPHANS:format(#plan.orphans))
         for index = 1, shownOf("orphans", #plan.orphans) do
             local item = plan.orphans[index]
+            local sub = item.starts and L.ORPHAN_STARTS or item.status == "done" and L.ORPHAN_DONE or L.ORPHAN_LEFTOVER
             lines[#lines + 1] = {
                 kind = "row", height = ROW_HEIGHT, dim = true,
                 icon = item.icon or ICON_UNKNOWN, title = item.name, titleColour = WHITE,
-                sub = item.starts and L.ORPHAN_STARTS or item.status == "done" and L.ORPHAN_DONE or L.ORPHAN_LEFTOVER,
+                -- The row cuts a long line: the tooltip has it whole.
+                sub = sub, where = sub,
                 right = "", badge = "x" .. item.count, badgeColour = GREY,
             }
         end
