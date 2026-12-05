@@ -142,6 +142,15 @@ function Data.ItemQuests(itemID)
     return quests, reward
 end
 
+-- The name of a quest the log does not hold, when the database has it.
+function Data.QuestName(questID)
+    local db = Data.DB()
+    if not db then return nil end
+    local name = Try(db.Quest.name, questID)
+    if type(name) == "string" and name ~= "" then return name end
+    return nil
+end
+
 ---------------------------------------------------------------------------
 -- Items
 ---------------------------------------------------------------------------
@@ -252,7 +261,7 @@ local function ModernLog()
                 for _, objective in ipairs(objectives) do
                     if type(objective) == "table" then
                         quest.objectives[#quest.objectives + 1] = {
-                            text = type(objective.text) == "string" and objective.text or "",
+                            text = type(objective.text) == "string" and not Secret(objective.text) and objective.text or "",
                             kind = objective.type,
                             finished = objective.finished and true or false,
                         }
@@ -288,7 +297,7 @@ local function LegacyLog()
             for line = 1, count do
                 local text, kind, finished = Try(rawget(_G, "GetQuestLogLeaderBoard"), line, index)
                 quest.objectives[#quest.objectives + 1] = {
-                    text = type(text) == "string" and text or "",
+                    text = type(text) == "string" and not Secret(text) and text or "",
                     kind = kind,
                     finished = finished and true or false,
                 }
@@ -349,6 +358,8 @@ end
 function Data.DebugDump()
     local dump = {
         version = ns.version,
+        -- When it was taken: a snapshot read days later says so itself.
+        at = type(date) == "function" and date("%Y-%m-%d %H:%M") or nil,
         locale = type(GetLocale) == "function" and GetLocale() or nil,
         build = { Try(rawget(_G, "GetBuildInfo")) },
         faction = Try(rawget(_G, "UnitFactionGroup"), "player"),
@@ -380,7 +391,7 @@ function Data.DebugDump()
         for _, item in ipairs(list) do
             dump.leftovers[#dump.leftovers + 1] = {
                 id = item.id, name = item.name, status = item.status,
-                quests = item.quests, reward = item.reward or nil,
+                quests = item.quests, reward = item.reward or nil, pending = item.pending,
             }
         end
     end
@@ -390,7 +401,7 @@ function Data.DebugDump()
         local info = Data.Static(quest.id)
         local entry = {
             id = quest.id, title = quest.title, complete = quest.complete, failed = quest.failed,
-            ready = quest.ready, slots = quest.slots, objectives = quest.objectives,
+            ready = quest.ready, skipped = quest.skipped, slots = quest.slots, objectives = quest.objectives,
             inDB = info ~= nil,
             dbHasObjectives = info and info.hasObjectives or nil,
             dbHasTrigger = info and info.hasTrigger or nil,

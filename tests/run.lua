@@ -334,7 +334,7 @@ local function InstallGlobals()
 
     GetLocale = function() return world.locale end
     GetTime = function() return now end
-    date = function() return "00:00:00" end
+    date = function(format) return format == "%Y-%m-%d %H:%M" and "2026-12-05 15:00" or "00:00:00" end
     GetBuildInfo = function() return "1.60.1", "70938", "Nov 1 2026", 16001 end
     UnitFactionGroup = function() return world.faction end
     InCombatLockdown = function() return world.combat or false end
@@ -385,7 +385,7 @@ local function InstallGlobals()
         GetActiveQuests = function() return world.gossip and world.gossip.active or {} end,
         SelectOption = function(id) world.picked[#world.picked + 1] = id end,
     }
-    issecretvalue = function(value) return value == SECRET end
+    issecretvalue = function(value) return value == SECRET or (world.secretText ~= nil and value == world.secretText) end
     NUM_BAG_SLOTS = 4
     UIParent = Widget()
     Minimap = world.minimap and Widget() or nil
@@ -634,6 +634,7 @@ local function InstallGlobals()
             RequireContract = function(required) return required == (world.contract or 4) end,
             Quest = {
                 Exists = function(id) return db.quests[id] ~= nil end,
+                name = not world.noQuestNames and reader("quests", "name") or nil,
                 objectives = reader("quests", "objectives"),
                 sourceItemId = reader("quests", "sourceItemId"),
                 requiredSourceItems = reader("quests", "requiredSourceItems"),
@@ -1046,9 +1047,137 @@ test("a quest item is only called droppable when the database proves it", functi
     end
     eq(subs["Warsong Report"], ns.L.ORPHAN_DONE, "says it can go")
     eq(subs["Odd Trinket"], ns.L.ORPHAN_LEFTOVER, "says to check first")
+    eq(subs["Engineers Membership Card"], ns.L.KEPT_REWARD, "the reward is shown as one to keep")
+    eq(subs["Sealed Orders"], ns.L.KEPT_QUEST, "and so is the item of a quest still to do")
 end)
 
-test("+N more opens the rest of a section, and Show less closes it", function()
+test("the quest items to keep have a section of their own, with the reason", function()
+    Scene()
+    world.items[610] = { name = "Engineers Membership Card", class = 12 }
+    world.items[611] = { name = "Sealed Orders", class = 12 }
+    world.items[612] = { name = "Old Sigil", class = 12 }
+    world.db.items[610] = { questRewards = { 500 } }
+    world.db.items[611] = { relatedQuests = { 502, 501 } }      -- 502 handed in, 501 still to do
+    world.db.items[612] = { relatedQuests = { 504 } }           -- a quest the database has no name for
+    world.db.quests[501] = { name = "Secret Mission", finishedBy = { { 10 } } }
+    world.completed[502] = true
+    Put(610, 1); Put(611, 3); Put(612, 1)
+    local ns = Load()
+    ns.Toggle()
+    local plan = ns.state.plan
+    eq(#plan.orphans, 0, "none of them is offered for the bin")
+    eq(#plan.kept, 3, "all three are kept")
+
+    local header, rows = false, {}
+    for _, line in ipairs(ns.UI.Lines(plan)) do
+        if line.kind == "label" and line.text == ns.L.SECTION_KEPT:format(3) then header = true end
+        if line.kind == "row" then rows[line.title] = line end
+    end
+    check(header, "a header with their count")
+    eq(rows["Engineers Membership Card"].sub, ns.L.KEPT_REWARD, "a reward says so")
+    eq(rows["Sealed Orders"].sub, ns.L.KEPT_QUEST, "an item for a quest still to do says so")
+    eq(rows["Sealed Orders"].badge, "x3", "with how many there are")
+    for _, row in pairs(rows) do
+        check(row.sub ~= ns.L.ORPHAN_DONE, row.title .. " is never said to be droppable")
+    end
+
+    local function TipHas(title, text)
+        local out = {}
+        function GameTooltip:AddLine(line) out[#out + 1] = line end
+        for _, row in ipairs(ns.UI.Rows()) do
+            if row.data.title == title then row.scripts.OnEnter(row) end
+        end
+        for _, line in ipairs(out) do
+            if line == text then return true end
+        end
+        return false
+    end
+    check(TipHas("Sealed Orders", ns.L.TIP_KEPT_QUEST:format("Secret Mission")), "the tooltip names the quest that wants it")
+    check(TipHas("Sealed Orders", ns.L.KEPT_QUEST), "and has the reason whole")
+    check(not TipHas("Old Sigil", ns.L.TIP_KEPT_QUEST:format("nil")), "no quest line without a name")
+
+    SlashCmdList.DROPOFF("debug")
+    local pending
+    for _, item in ipairs(DropOffDB.snapshot.leftovers) do
+        if item.id == 611 then pending = item.pending end
+    end
+    eq(pending, 501, "the snapshot records the quest that keeps it")
+end)
+
+test("a database that cannot name quests: the items to keep are still listed", function()
+    Scene()
+    world.noQuestNames = true
+    world.items[611] = { name = "Sealed Orders", class = 12 }
+    world.db.items[611] = { relatedQuests = { 501 } }
+    world.db.quests[501] = { name = "Secret Mission", finishedBy = { { 10 } } }
+    Put(611, 1)
+    local ns = Load()
+    ns.Toggle()
+    eq(#ns.state.plan.kept, 1, "kept")
+    eq(ns.state.plan.kept[1].pendingName, nil, "with no name")
+    check(HasLabel(ns, ns.L.SECTION_KEPT:format(1)), "and its section")
+    check(not ChatHas("error"), "no error")
+end)
+
+-- The rows of the leftover section, and the fold line under it.
+local function OrphanRows(ns)
+    local count = 0
+    for _, line in ipairs(ns.UI.Lines(ns.state.plan)) do
+        if line.kind == "row" and line.title and line.title:find("Odd Trinket", 1, true) then count = count + 1 end
+    end
+    return count
+end
+
+local function FoldLine(ns, section)
+    for _, toggle in ipairs(ns.UI.Toggles()) do
+        if toggle.section == section then return toggle end
+    end
+end
+
+local function OddTrinkets(last)
+    Scene()
+    for id = 620, last do
+        world.items[id] = { name = "Odd Trinket " .. id, class = 12 }
+        Put(id, 1)
+    end
+end
+
+test("a section shows whole; Show less folds it, +N more opens it again", function()
+    OddTrinkets(626)
+    local ns = Load()
+    ns.Toggle()
+    eq(OrphanRows(ns), 7, "all seven at first")
+    local toggle = FoldLine(ns, "orphans")
+    check(toggle, "a clickable line under them")
+    eq(toggle.label:GetText(), ns.L.LESS, "it folds the section")
+    toggle:Click()
+    eq(OrphanRows(ns), 4, "four once folded")
+    eq(FoldLine(ns, "orphans").label:GetText(), ns.L.MORE:format(3), "the line says how many are hidden")
+    eq(DropOffCharDB.folded.orphans, true, "the choice is saved for this character")
+    FoldLine(ns, "orphans"):Click()
+    eq(OrphanRows(ns), 7, "all seven again")
+    eq(DropOffCharDB.folded.orphans, false, "and that is saved too")
+end)
+
+test("a folded section stays folded after a reload", function()
+    OddTrinkets(626)
+    local ns = Load()
+    DropOffCharDB.folded = { orphans = true }
+    ns.Toggle()
+    eq(OrphanRows(ns), 4, "folded from the start")
+    eq(FoldLine(ns, "orphans").label:GetText(), ns.L.MORE:format(3), "with the line that opens it")
+end)
+
+test("a section is not folded to hide one or two rows", function()
+    OddTrinkets(625)
+    local ns = Load()
+    DropOffCharDB.folded = { orphans = true }
+    ns.Toggle()
+    eq(OrphanRows(ns), 6, "six rows, two over the limit: all shown")
+    check(not FoldLine(ns, "orphans"), "and no fold line")
+end)
+
+test("the pointer over a fold line lights it, without an error", function()
     Scene()
     for id = 620, 626 do
         world.items[id] = { name = "Odd Trinket " .. id, class = 12 }
@@ -1056,25 +1185,14 @@ test("+N more opens the rest of a section, and Show less closes it", function()
     end
     local ns = Load()
     ns.Toggle()
-    local function orphanRows()
-        local count = 0
-        for _, line in ipairs(ns.UI.Lines(ns.state.plan)) do
-            if line.kind == "row" and line.title and line.title:find("Odd Trinket", 1, true) then count = count + 1 end
-        end
-        return count
-    end
-    eq(orphanRows(), 4, "four shown at first")
-    local toggle
-    for _, t in ipairs(ns.UI.Toggles()) do if t.section == "orphans" then toggle = t end end
-    check(toggle, "a clickable line under them")
-    eq(toggle.label:GetText(), ns.L.MORE:format(3), "it says how many are hidden")
-    toggle:Click()
-    eq(orphanRows(), 7, "all seven after the click")
-    toggle = nil
-    for _, t in ipairs(ns.UI.Toggles()) do if t.section == "orphans" then toggle = t end end
-    eq(toggle.label:GetText(), ns.L.LESS, "the line now closes them")
-    toggle:Click()
-    eq(orphanRows(), 4, "back to four")
+    local toggle = ns.UI.Toggles()[1]
+    check(toggle, "a fold line")
+    local seen
+    function toggle.label:SetTextColor(r, g, b) seen = { r, g, b } end
+    toggle.scripts.OnEnter(toggle)
+    eq(seen and seen[2], 0.82, "gold under the pointer")
+    toggle.scripts.OnLeave(toggle)
+    eq(seen and seen[2], 0.5, "grey again after")
 end)
 
 test("an item shared by two finished quests frees its slots once", function()
@@ -1562,13 +1680,294 @@ test("the window lists every section", function()
     for _, line in ipairs(ns.UI.Lines(ns.state.plan)) do
         if line.kind == "label" then labels[line.text] = true else titles[#titles + 1] = line.title end
     end
-    check(labels[ns.L.SECTION_READY], "ready header")
-    check(labels[ns.L.SECTION_READY_NOITEMS], "ready without items header")
-    check(labels[ns.L.SECTION_PROGRESS], "progress header")
-    check(labels[ns.L.SECTION_ORPHANS], "leftovers header")
+    check(labels["Turn in: frees bag slots (3)"], "ready header, with its count")
+    check(labels["Turn in: nothing in your bags (1)"], "ready without items header: the two add up to the summary")
+    eq(DropOffFrame.summary.text, "4 to turn in · frees 4 slots · 9 free", "3 + 1 = the summary's 4")
+    check(labels["In progress, holding items (1)"], "progress header")
+    check(labels["Quest items without a quest (1)"], "leftovers header")
     check(labels[ns.L.NAV_TOMTOM], "navigation footer")
     eq(table.concat(titles, ","), "Pelts,Letter,Tusks,Report,Tails,Old Token", "row order")
     check(DropOffFrame.height and DropOffFrame.height > 200, "window grows with its content")
+end)
+
+-- The row drawn for a quest or an item, by its title.
+local function RowTitled(ns, title)
+    for _, row in ipairs(ns.UI.Rows()) do
+        if row.data.title == title then return row end
+    end
+end
+
+-- What the tooltip of a row says, line by line.
+local function TooltipOf(row)
+    local out = {}
+    function GameTooltip:AddLine(text) out[#out + 1] = text end
+    row.scripts.OnEnter(row)
+    return out
+end
+
+local function Has(list, text)
+    for _, value in ipairs(list) do
+        if value == text then return true end
+    end
+    return false
+end
+
+-- The label lines of the window, in order.
+local function Notes(ns)
+    local out = {}
+    for _, line in ipairs(ns.UI.Lines(ns.state.plan, ns.UI.IsCompact())) do
+        if line.kind == "label" then out[#out + 1] = line.text end
+    end
+    return out
+end
+
+test("the tooltip of a quest lists every objective, done or not", function()
+    Scene()
+    world.quests[4].objectives = {
+        { "Scorpid Tail: 1/6", "item", false },
+        { "Venom Sac: 2/2", "item", true },
+        { "", "event", false },
+    }
+    local ns = Load()
+    ns.Toggle()
+    local tip = TooltipOf(RowTitled(ns, "Tails"))
+    check(Has(tip, ns.L.TIP_OBJECTIVES), "a heading for the objectives")
+    check(Has(tip, "Scorpid Tail: 1/6"), "the one still to do")
+    check(Has(tip, "Venom Sac: 2/2"), "the one already done")
+    check(not Has(tip, ""), "an objective with no text is left out")
+    check(Has(tip, ns.L.TIP_DETAIL), "and it says a click opens the detail")
+
+    tip = TooltipOf(RowTitled(ns, "Pelts"))
+    check(Has(tip, "Wolf Pelt: 8/8"), "a finished quest lists its objectives too")
+    check(Has(tip, ns.L.TIP_PINNED) or Has(tip, ns.L.TIP_CLICK), "with the hint of a hand-in")
+end)
+
+test("an objective text the game keeps secret is left out, without an error", function()
+    Scene()
+    world.secretText = "Scorpid Tail: 1/6"
+    local ns = Load()
+    ns.Toggle()
+    eq(ns.state.plan.progress[1].objectives[1].text, "", "read as an empty text")
+    check(not Has(TooltipOf(RowTitled(ns, "Tails")), "Scorpid Tail: 1/6"), "not in the tooltip")
+    RowTitled(ns, "Tails"):Click()
+    check(Has(Notes(ns), "  " .. ns.L.DETAIL_ITEM:format("Scorpid Tail", 1)), "the detail still lists what is held")
+    check(not ChatHas("error"), "no error")
+end)
+
+test("a click on a quest in progress lists what is left to do, and what it holds", function()
+    Scene()
+    world.quests[4].objectives = {
+        { "Scorpid Tail: 1/6", "item", false },
+        { "Venom Sac: 2/2", "item", true },
+        { "", "event", false },
+    }
+    local ns = Load()
+    ns.Toggle()
+    check(not Has(Notes(ns), "  Scorpid Tail: 1/6"), "closed at first")
+    local before = #Notes(ns)
+
+    RowTitled(ns, "Tails"):Click()
+    local notes = Notes(ns)
+    check(Has(notes, "  Scorpid Tail: 1/6"), "the objective still to do")
+    check(not Has(notes, "  Venom Sac: 2/2"), "not the one already done")
+    check(Has(notes, "  " .. ns.L.DETAIL_ITEM:format("Scorpid Tail", 1)), "and the item it holds, with its count")
+    eq(#notes, before + 2, "two lines, none for the objective with no text")
+    eq(ns.state.pinned, nil, "a quest in progress is never the target")
+    eq(LiveWaypoints()[1].title, "Pelts (Tanner)", "the arrow has not moved")
+    check(Has(TooltipOf(RowTitled(ns, "Tails")), ns.L.TIP_DETAIL_HIDE), "the tooltip now says a click hides it")
+
+    Advance(10)
+    check(Has(Notes(ns), "  Scorpid Tail: 1/6"), "it stays open through the refreshes")
+    RowTitled(ns, "Tails"):Click()
+    eq(#Notes(ns), before, "a second click closes it")
+end)
+
+test("the hand-in the arrow points at lists the items it takes", function()
+    Scene()
+    local ns = Load()
+    ns.Toggle()
+    local pelts = "  " .. ns.L.DETAIL_ITEM:format("Wolf Pelt", 8)
+    local tusks = "  " .. ns.L.DETAIL_ITEM:format("Boar Tusk", 4)
+    check(Has(Notes(ns), pelts), "the items of the current hand-in")
+    check(not Has(Notes(ns), tusks), "not those of the others")
+    RowTitled(ns, "Tusks"):Click()
+    check(Has(Notes(ns), tusks), "a click on another hand-in shows its items")
+    check(not Has(Notes(ns), pelts), "and no longer the first one's")
+end)
+
+test("the tooltip of a leftover item has its whole line", function()
+    Scene()
+    world.items[601] = { name = "Old Token", class = 12 }
+    Put(601, 2)
+    local ns = Load()
+    ns.Toggle()
+    check(Has(TooltipOf(RowTitled(ns, "Old Token")), ns.L.ORPHAN_LEFTOVER), "the advice the row may cut short")
+end)
+
+test("a right-click sets a hand-in aside: out of the route and of the summary", function()
+    Scene()
+    local ns = Load()
+    ns.Toggle()
+    check(Has(TooltipOf(RowTitled(ns, "Pelts")), ns.L.TIP_SKIP), "the tooltip says a right-click skips it")
+    eq(LiveWaypoints()[1].title, "Pelts (Tanner)", "the arrow starts on Pelts")
+
+    RowTitled(ns, "Pelts"):Click("RightButton")
+    eq(DropOffCharDB.skipped[1], true, "saved for this character")
+    eq(Titles(ns.state.plan.ready), "Letter,Tusks,Report", "out of the hand-ins")
+    eq(Titles(ns.state.plan.skipped), "Pelts", "and among those set aside")
+    eq(LiveWaypoints()[1].title, "Letter (Courier)", "the arrow goes to the next one")
+    eq(DropOffFrame.summary.text, "3 to turn in · frees 2 slots · 10 free", "the summary no longer counts it")
+    check(RowTitled(ns, "Pelts") == nil, "its row is gone")
+    check(ChatHas(ns.L.MSG_SKIPPED:format("Pelts")), "the chat says where it went")
+    local fold = FoldLine(ns, "skipped")
+    check(fold, "one line for what was set aside")
+    eq(fold.label:GetText(), ns.L.SKIPPED_SHOW:format(1), "with its count")
+
+    Advance(10)
+    eq(LiveWaypoints()[1].title, "Letter (Courier)", "the refreshes do not bring it back")
+
+    fold:Click()
+    local row = RowTitled(ns, "Pelts")
+    check(row, "opened: a row for it")
+    eq(row.data.sub, ns.L.SKIPPED_SUB, "that says how to put it back")
+    check(Has(TooltipOf(row), ns.L.TIP_RESTORE), "and so does its tooltip")
+    check(not row.map:IsShown(), "no map button on it")
+    row:Click()
+    eq(LiveWaypoints()[1].title, "Letter (Courier)", "a left click on it does nothing")
+
+    row:Click("RightButton")
+    eq(DropOffCharDB.skipped[1], nil, "a second right-click puts it back")
+    eq(Titles(ns.state.plan.ready), "Pelts,Letter,Tusks,Report", "in the hand-ins again")
+    eq(LiveWaypoints()[1].title, "Pelts (Tanner)", "and the arrow is back on it")
+    check(ChatHas(ns.L.MSG_RESTORED:format("Pelts")), "the chat says so")
+    check(not FoldLine(ns, "skipped"), "nothing set aside any more")
+end)
+
+test("a hand-in set aside stays so after a reload, until the quest leaves the log", function()
+    Scene()
+    local ns = Load()
+    DropOffCharDB.skipped = { [1] = true }
+    ns.Toggle()
+    eq(LiveWaypoints()[1].title, "Letter (Courier)", "skipped from the start")
+    eq(ns.state.plan.readySlots, 2, "its slots are not promised")
+    eq(ns.state.plan.readyWithItems, 2, "nor counted in the bag hint")
+
+    Fire(ns, "QUEST_REMOVED", 1)
+    eq(DropOffCharDB.skipped[1], nil, "handed in or abandoned: the mark goes")
+    DropOffCharDB.skipped[3] = true
+    Fire(ns, "QUEST_TURNED_IN", 3, 100, 0)
+    eq(DropOffCharDB.skipped[3], nil, "on a hand-in too")
+end)
+
+test("setting the pinned hand-in aside unpins it", function()
+    Scene()
+    local ns = Load()
+    ns.Toggle()
+    ns.Pin(2)
+    eq(LiveWaypoints()[1].title, "Tusks (Hunter)", "pinned")
+    RowTitled(ns, "Tusks"):Click("RightButton")
+    eq(ns.state.pinned, nil, "no longer pinned")
+    eq(LiveWaypoints()[1].title, "Pelts (Tanner)", "back to the quickest")
+end)
+
+test("a quest in progress or a leftover item cannot be set aside", function()
+    Scene()
+    world.items[601] = { name = "Old Token", class = 12 }
+    Put(601, 2)
+    local ns = Load()
+    ns.Toggle()
+    RowTitled(ns, "Tails"):Click("RightButton")
+    RowTitled(ns, "Old Token"):Click("RightButton")
+    eq(next(DropOffCharDB.skipped or {}), nil, "nothing saved")
+    check(not Has(Notes(ns), "  Scorpid Tail: 1/6"), "and a right-click does not open the detail")
+end)
+
+test("with every hand-in set aside: no arrow, and nothing claims the work is done", function()
+    Scene()
+    local ns = Load()
+    ns.Toggle()
+    world.chat = {}
+    for _, title in ipairs({ "Pelts", "Letter", "Tusks", "Report" }) do
+        RowTitled(ns, title):Click("RightButton")
+    end
+    eq(#ns.state.plan.ready, 0, "nothing left in the route")
+    eq(#LiveWaypoints(), 0, "no arrow")
+    eq(DropOffFrame.summary.text, "Nothing to turn in · 10 free slots", "the summary says so")
+    check(not ChatHas(ns.L.MSG_DONE), "the chat does not say everything is handed in")
+    eq(FoldLine(ns, "skipped").label:GetText(), ns.L.SKIPPED_SHOW:format(4), "the four are one click away")
+
+    world.chat = {}
+    SlashCmdList.DROPOFF("list")
+    check(ChatHas(ns.L.MSG_LIST_SKIPPED:format(4)), "/dropoff list says four are set aside")
+
+    DropOffFrame.size:Click()
+    local line = ns.UI.Toggles()[1]
+    eq(line and line.label:GetText(), ns.L.SKIPPED_NOTE:format(4), "the small window says four are set aside")
+    line:Click()
+    check(not ns.UI.IsCompact(), "a click on that line opens the whole list")
+    check(RowTitled(ns, "Pelts") and RowTitled(ns, "Report"), "with their rows in sight")
+    RowTitled(ns, "Pelts"):Click("RightButton")
+    eq(LiveWaypoints()[1].title, "Pelts (Tanner)", "where a right-click puts one back")
+end)
+
+test("a mark for a quest that is no longer in the log is dropped, once the whole log is read", function()
+    Scene()
+    local ns = Load()
+    DropOffCharDB.skipped = { [1] = true, [99] = true }
+    ns.Plan.Build()
+    eq(DropOffCharDB.skipped[99], nil, "the quest that left the log")
+    eq(DropOffCharDB.skipped[1], true, "not the one still there")
+
+    DropOffCharDB.skipped[99] = true
+    world.collapsed = true
+    ns.Plan.Build()
+    eq(DropOffCharDB.skipped[99], true, "kept while a collapsed header hides quests")
+    eq(DropOffCharDB.skipped[1], true, "all of them")
+
+    NewWorld()
+    ns = Load()
+    DropOffCharDB.skipped = { [1] = true }
+    ns.Plan.Build()
+    eq(DropOffCharDB.skipped[1], true, "kept while the log is empty, as it is at login")
+end)
+
+test("the small window: a right-click on its row moves on to the next hand-in", function()
+    Scene()
+    local ns = Load()
+    DropOffCharDB.compact = true
+    ns.Toggle()
+    eq(ns.UI.Rows()[1].data.title, "Pelts", "the first hand-in")
+    ns.UI.Rows()[1]:Click("RightButton")
+    eq(#ns.UI.Rows(), 1, "still one row")
+    eq(ns.UI.Rows()[1].data.title, "Letter", "the next one")
+    local line = ns.UI.Toggles()[1]
+    eq(line and line.label:GetText(), ns.L.SKIPPED_NOTE:format(1), "and a line says one is set aside")
+end)
+
+test("the snapshot records the hand-ins set aside", function()
+    Scene()
+    local ns = Load()
+    DropOffCharDB.skipped = { [1] = true }
+    SlashCmdList.DROPOFF("debug")
+    local flagged = {}
+    for _, quest in ipairs(DropOffDB.snapshot.quests) do
+        if quest.skipped then flagged[#flagged + 1] = quest.id end
+    end
+    eq(table.concat(flagged, ","), "1", "only that one")
+end)
+
+test("French: a hand-in set aside", function()
+    Scene()
+    world.locale = "frFR"
+    local ns = Load()
+    ns.Toggle()
+    check(Has(TooltipOf(RowTitled(ns, "Pelts")), "Clic droit : ignorer cette quête"), "the hint")
+    RowTitled(ns, "Pelts"):Click("RightButton")
+    eq(FoldLine(ns, "skipped").label:GetText(), "Ignorées (1) : clic pour voir", "the folded line")
+    check(ChatHas("ignorée : Pelts."), "the chat line")
+    FoldLine(ns, "skipped"):Click()
+    check(HasLabel(ns, "Ignorées (1)"), "the header once opened")
+    eq(RowTitled(ns, "Pelts").data.sub, "Clic droit pour la remettre", "the row")
 end)
 
 test("nothing to turn in", function()
@@ -1586,6 +1985,9 @@ test("French client", function()
     ns.Toggle()
     eq(DropOffFrame.summary.text, "4 à rendre · libère 4 emplacements · 10 libres", "summary in French")
     check(ChatHas("prochaine quête à rendre : Pelts (Tanner) (100 m)"), "announcement in French")
+    check(HasLabel(ns, "À rendre : libèrent des emplacements (3)"), "first header, with its count")
+    check(HasLabel(ns, "À rendre : rien dans les sacs (1)"), "second header starts the same way")
+    check(HasLabel(ns, "En cours, avec des objets (1)"), "progress header")
 end)
 
 test("unsupported QuestieDB contract degrades to no database", function()
@@ -1708,6 +2110,7 @@ test("the snapshot records the quest the arrow points at", function()
     SlashCmdList.DROPOFF("debug")
     eq(DropOffDB.snapshot.current, 1, "current quest while guiding")
     eq(DropOffDB.snapshot.hiddenQuests, 0, "hidden count recorded")
+    eq(DropOffDB.snapshot.at, "2026-12-05 15:00", "and the day and time it was taken")
 end)
 
 ---------------------------------------------------------------------------
@@ -2108,6 +2511,38 @@ test("the plan is kept as it was while on a flight path", function()
     eq(ns.Route.NextPlace(stale, "fly").node, 11, "in the air, a plan that still began with the walk points at the landing")
     eq(ns.Route.NextPlace(stale, nil).node, 17, "on the ground, at the flight master")
     eq(ns.Route.FirstLeg(stale, "ride"), nil, "no crossing in that plan")
+end)
+
+test("a hand-in set aside in mid-flight leaves the list at once", function()
+    TravelScene()
+    world.quests[2] = { id = 2, title = "Second Errand", complete = true, objectives = {} }
+    world.db.quests[2] = { objectives = {}, finishedBy = { { 10 } } }
+    local ns = Load()
+    ns.Toggle()
+    world.onTaxi = true
+    world.player.x, world.player.y = OnMap(1417, 0, -2000)
+    Advance(5)
+    local before = ns.state.plan
+    eq(before.current, 1, "flying to the first hand-in")
+
+    RowTitled(ns, "Second Errand"):Click("RightButton")
+    check(ns.state.plan == before, "still the plan made before take-off")
+    eq(Titles(before.ready), "King of the Foulweald", "the other hand-in is out of the list")
+    eq(Titles(before.skipped), "Second Errand", "and set aside")
+    check(RowTitled(ns, "Second Errand") == nil, "its row is gone at once")
+    eq(world.arrow.title, "Fly to Undercity", "the trip goes on")
+
+    FoldLine(ns, "skipped"):Click()
+    RowTitled(ns, "Second Errand"):Click("RightButton")
+    check(ns.state.plan == before, "put back: still no new plan")
+    eq(Titles(before.ready), "King of the Foulweald,Second Errand", "in the list again")
+    eq(#before.skipped, 0, "nothing set aside")
+
+    RowTitled(ns, "King of the Foulweald"):Click("RightButton")
+    check(ns.state.plan ~= before, "the hand-in of the trip set aside: the trip is over, a new plan")
+    eq(ns.state.plan.current, 2, "that heads for the other one")
+    eq(Titles(ns.state.plan.skipped), "King of the Foulweald", "the first is set aside")
+    check(not ChatHas("error"), "no error")
 end)
 
 test("on a zeppelin the plan made before boarding is kept", function()

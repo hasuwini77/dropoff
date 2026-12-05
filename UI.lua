@@ -18,8 +18,11 @@ local ICON_QUEST = "Interface\\Icons\\INV_Misc_Note_01"
 local ICON_UNKNOWN = "Interface\\Icons\\INV_Misc_QuestionMark"
 local ICON_MAP = "Interface\\Icons\\INV_Misc_Map_01"
 
--- How many rows each section may show before collapsing into "+N more".
-local LIMIT = { ready = 8, readyNoItems = 4, progress = 4, orphans = 4 }
+-- How many rows a section keeps once the player folds it with "Show less".
+local LIMIT = { ready = 8, readyNoItems = 4, progress = 4, orphans = 4, kept = 4 }
+-- A section folds only when that hides at least this many rows: a line
+-- saying "+2 more" would save one line of room.
+local FOLD_MIN = 3
 
 local GOLD = { 1, 0.82, 0 }
 local WHITE = { 1, 1, 1 }
@@ -44,14 +47,37 @@ local THUMB_FADE = 1.2                   -- seconds the thumb stays lit after a 
 
 local frame
 local rows, labels, toggles = {}, {}, {}
--- Sections the player opened with "+N more": shown whole.
-local expanded = {}
+
+-- Sections show whole until the player folds one. The choice is kept per
+-- character, in DropOffCharDB.folded[section].
+local function IsFolded(section)
+    local saved = type(DropOffCharDB) == "table" and DropOffCharDB.folded
+    local choice
+    if type(saved) == "table" then choice = saved[section] end
+    -- The hand-ins set aside start folded: the player put them out of the way.
+    if type(choice) ~= "boolean" then return section == "skipped" end
+    return choice
+end
+
+local function SetFolded(section, folded)
+    if type(DropOffCharDB) ~= "table" then return end
+    if type(DropOffCharDB.folded) ~= "table" then DropOffCharDB.folded = {} end
+    DropOffCharDB.folded[section] = folded and true or false
+end
+-- Quests in progress the player clicked: what is left to do is listed
+-- under their row. Kept for the session only, by quest ID.
+local detail = {}
 -- Lines scrolled past at the top, and what they were counted for.
 local offset, seenCurrent, seenCompact = 0, nil, nil
 
 ---------------------------------------------------------------------------
 -- Construction
 ---------------------------------------------------------------------------
+
+-- Above the widgets: their scripts colour their own text.
+local function Colour(fontString, colour)
+    fontString:SetTextColor(colour[1], colour[2], colour[3])
+end
 
 local function SavePosition()
     local point, _, relativePoint, x, y = frame:GetPoint(1)
@@ -85,6 +111,23 @@ local function ShowTooltip(row)
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     GameTooltip:AddLine(data.title, 1, 0.82, 0)
     if data.where then GameTooltip:AddLine(data.where, 1, 1, 1, true) end
+    if data.extra then GameTooltip:AddLine(data.extra, 1, 1, 1, true) end
+    -- Every objective of the quest, whole: the finished ones in green.
+    local headed = false
+    for _, objective in ipairs(data.objectives or {}) do
+        if objective.text ~= "" then
+            if not headed then
+                headed = true
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddLine(L.TIP_OBJECTIVES, 0.6, 0.6, 0.6)
+            end
+            if objective.finished then
+                GameTooltip:AddLine(objective.text, 0.35, 0.9, 0.45, true)
+            else
+                GameTooltip:AddLine(objective.text, 1, 1, 1, true)
+            end
+        end
+    end
     if data.items and #data.items > 0 then
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine(L.TIP_ITEMS, 0.6, 0.6, 0.6)
@@ -92,9 +135,9 @@ local function ShowTooltip(row)
             GameTooltip:AddLine(L.TIP_ITEM_LINE:format(item.name, item.count, item.slots), 1, 1, 1)
         end
     end
-    if data.hint then
+    if data.hints and #data.hints > 0 then
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(data.hint, 0.35, 0.9, 0.45)
+        for _, hint in ipairs(data.hints) do GameTooltip:AddLine(hint, 0.35, 0.9, 0.45) end
     end
     GameTooltip:Show()
 end
@@ -164,8 +207,25 @@ local function NewRow()
 
     row:SetScript("OnEnter", ShowTooltip)
     row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-    row:SetScript("OnClick", function(self)
-        if self.data and self.data.questID and self.data.canPin then ns.Pin(self.data.questID) end
+    -- Left: head there first, or open the detail. Right: set the hand-in aside.
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row:SetScript("OnClick", function(self, button)
+        local data = self.data
+        if not data or not data.questID then return end
+        if button == "RightButton" then
+            if not data.canSkip then return end
+            ns.Skip(data.questID)
+        elseif data.canPin then
+            ns.Pin(data.questID)
+        elseif data.detail then
+            detail[data.questID] = not detail[data.questID] or nil
+            if ns.state.plan then UI.Render(ns.state.plan) end
+        else
+            return
+        end
+        -- The row was redrawn under the pointer: its tooltip says the new state.
+        if GameTooltip then GameTooltip:Hide() end
+        if self:IsShown() and self:IsMouseOver() then ShowTooltip(self) end
     end)
     return row
 end
@@ -178,7 +238,7 @@ local function NewLabel()
     return label
 end
 
--- A "+N more" / "Show less" line: a label the player can click.
+-- A "Show less" / "+N more" line: a label the player can click.
 local function NewToggle()
     local button = CreateFrame("Button", nil, frame)
     button:SetSize(INNER, NOTE_HEIGHT)
@@ -186,8 +246,15 @@ local function NewToggle()
     button.label:SetPoint("LEFT", button, "LEFT", 0, 0)
     button.label:SetJustifyH("LEFT")
     button:SetScript("OnClick", function(self)
+        -- In the small window: the whole list, with the hand-ins set aside
+        -- in sight, where a right-click puts one back.
+        if self.action == "full" then
+            SetFolded("skipped", false)
+            UI.SetCompact(false)
+            return
+        end
         if not self.section then return end
-        expanded[self.section] = not expanded[self.section] or nil
+        SetFolded(self.section, not IsFolded(self.section))
         if ns.state.plan then UI.Render(ns.state.plan) end
     end)
     button:SetScript("OnEnter", function(self) Colour(self.label, GOLD) end)
@@ -310,10 +377,6 @@ end
 -- Rendering
 ---------------------------------------------------------------------------
 
-local function Colour(fontString, colour)
-    fontString:SetTextColor(colour[1], colour[2], colour[3])
-end
-
 local function Where(quest, plan)
     local target = quest.target
     if not target then return plan.hasDB and L.UNKNOWN_PLACE or L.NEED_QUESTIE end
@@ -348,15 +411,19 @@ function UI.Lines(plan, compact)
     local function note(text, colour)
         lines[#lines + 1] = { kind = "label", text = text, height = NOTE_HEIGHT, colour = colour }
     end
-    -- How many rows a section shows, and the line under it that opens or
-    -- closes the rest.
-    local function limitFor(section, limit) return expanded[section] and math.huge or limit end
-    local function more(section, total, limit)
-        if expanded[section] and total > limit then
-            lines[#lines + 1] = { kind = "toggle", section = section, text = L.LESS, height = NOTE_HEIGHT }
-        elseif total > limit then
-            lines[#lines + 1] = { kind = "toggle", section = section, text = L.MORE:format(total - limit), height = NOTE_HEIGHT }
-        end
+    -- How many of a section's rows are drawn: all of them, or its limit
+    -- once folded. Then the line under it that folds it or opens it again.
+    local function shownOf(section, total)
+        if total - LIMIT[section] < FOLD_MIN then return total end
+        return IsFolded(section) and LIMIT[section] or total
+    end
+    local function more(section, total)
+        if total - LIMIT[section] < FOLD_MIN then return end
+        local hidden = total - shownOf(section, total)
+        lines[#lines + 1] = {
+            kind = "toggle", section = section, height = NOTE_HEIGHT,
+            text = hidden > 0 and L.MORE:format(hidden) or L.LESS,
+        }
     end
 
     -- The trip to the current quest, one line per leg. A plain walk is one
@@ -391,19 +458,29 @@ function UI.Lines(plan, compact)
         if lift then note("  " .. L.WALK_LIFT) end
     end
 
+    -- The quest items of a quest, one line each, under its row.
+    local function held(quest)
+        for _, item in ipairs(quest.items) do
+            note("  " .. L.DETAIL_ITEM:format(item.name, item.count), SOFT)
+        end
+    end
+
     local function readyRow(quest)
         local pinned = ns.state.pinned == quest.id
         lines[#lines + 1] = {
             kind = "row", height = ROW_HEIGHT,
-            questID = quest.id, canPin = quest.target ~= nil,
+            questID = quest.id, canPin = quest.target ~= nil, canSkip = true,
             current = plan.current == quest.id,
             icon = QuestIcon(quest), title = quest.title, titleColour = GOLD,
             sub = Where(quest, plan), where = Where(quest, plan),
             right = DistanceLabel(quest.target),
             badge = quest.slots > 0 and L.SLOTS:format(quest.slots) or "", badgeColour = GREEN,
-            items = quest.items,
-            hint = quest.target and (pinned and L.TIP_PINNED or L.TIP_CLICK) or nil,
+            items = quest.items, objectives = quest.objectives,
+            hints = {},
         }
+        local hints = lines[#lines].hints
+        if quest.target then hints[#hints + 1] = pinned and L.TIP_PINNED or L.TIP_CLICK end
+        hints[#hints + 1] = L.TIP_SKIP
     end
 
     if compact then
@@ -414,8 +491,18 @@ function UI.Lines(plan, compact)
         for _, quest in ipairs(plan.ready) do
             if quest.id == plan.current then shown = quest end
         end
+        -- The hand-ins set aside have their rows in the whole list only:
+        -- a line to click takes the player there.
+        local function aside()
+            local count = #(plan.skipped or {})
+            if count == 0 then return end
+            lines[#lines + 1] = {
+                kind = "toggle", action = "full", height = NOTE_HEIGHT, text = L.SKIPPED_NOTE:format(count),
+            }
+        end
         if not shown then
             note(L.SUMMARY_NONE:format(plan.free), SOFT)
+            aside()
             return lines
         end
         readyRow(shown)
@@ -436,6 +523,7 @@ function UI.Lines(plan, compact)
         end
         if not plan.hasDB then note(L.NEED_QUESTIE) end
         if #plan.ready > 1 then note(L.OTHERS:format(#plan.ready - 1)) end
+        aside()
         return lines
     end
 
@@ -449,44 +537,107 @@ function UI.Lines(plan, compact)
 
     local function readySection(list, title, section)
         if #list == 0 then return end
-        header(title)
-        for index = 1, math.min(#list, limitFor(section, LIMIT[section])) do
+        -- The two counts add up to the summary's "N to turn in".
+        header(title:format(#list))
+        for index = 1, shownOf(section, #list) do
             local quest = list[index]
             readyRow(quest)
-            if plan.current == quest.id then route(quest) end
+            -- The hand-in the arrow points at: how to get there, and what
+            -- it takes out of the bags.
+            if plan.current == quest.id then
+                route(quest)
+                held(quest)
+            end
         end
-        more(section, #list, LIMIT[section])
+        more(section, #list)
     end
     readySection(withItems, L.SECTION_READY, "ready")
     readySection(withoutItems, L.SECTION_READY_NOITEMS, "readyNoItems")
 
     if #plan.progress > 0 then
-        header(L.SECTION_PROGRESS)
-        for index = 1, math.min(#plan.progress, limitFor("progress", LIMIT.progress)) do
+        header(L.SECTION_PROGRESS:format(#plan.progress))
+        for index = 1, shownOf("progress", #plan.progress) do
             local quest = plan.progress[index]
+            local open = detail[quest.id]
             lines[#lines + 1] = {
                 kind = "row", height = ROW_HEIGHT, dim = true,
+                questID = quest.id, detail = true,
                 icon = QuestIcon(quest), title = quest.title, titleColour = WHITE,
                 sub = L.PROGRESS:format(quest.done, quest.need),
                 right = "", badge = tostring(quest.slots), badgeColour = GREY,
-                items = quest.items,
+                items = quest.items, objectives = quest.objectives,
+                hints = { open and L.TIP_DETAIL_HIDE or L.TIP_DETAIL },
             }
+            -- Clicked: what is left to do, then what it already holds.
+            if open then
+                for _, objective in ipairs(quest.objectives) do
+                    if not objective.finished and objective.text ~= "" then
+                        note("  " .. objective.text, WHITE)
+                    end
+                end
+                held(quest)
+            end
         end
-        more("progress", #plan.progress, LIMIT.progress)
+        more("progress", #plan.progress)
     end
 
     if #plan.orphans > 0 then
-        header(L.SECTION_ORPHANS)
-        for index = 1, math.min(#plan.orphans, limitFor("orphans", LIMIT.orphans)) do
+        header(L.SECTION_ORPHANS:format(#plan.orphans))
+        for index = 1, shownOf("orphans", #plan.orphans) do
             local item = plan.orphans[index]
+            local sub = item.starts and L.ORPHAN_STARTS or item.status == "done" and L.ORPHAN_DONE or L.ORPHAN_LEFTOVER
             lines[#lines + 1] = {
                 kind = "row", height = ROW_HEIGHT, dim = true,
                 icon = item.icon or ICON_UNKNOWN, title = item.name, titleColour = WHITE,
-                sub = item.starts and L.ORPHAN_STARTS or item.status == "done" and L.ORPHAN_DONE or L.ORPHAN_LEFTOVER,
+                -- The row cuts a long line: the tooltip has it whole.
+                sub = sub, where = sub,
                 right = "", badge = "x" .. item.count, badgeColour = GREY,
             }
         end
-        more("orphans", #plan.orphans, LIMIT.orphans)
+        more("orphans", #plan.orphans)
+    end
+
+    -- Quest items with no quest in the log that must not go: said, so the
+    -- player knows every quest item of the bags is accounted for.
+    local kept = plan.kept or {}
+    if #kept > 0 then
+        header(L.SECTION_KEPT:format(#kept))
+        for index = 1, shownOf("kept", #kept) do
+            local item = kept[index]
+            local sub = item.reward and L.KEPT_REWARD or L.KEPT_QUEST
+            lines[#lines + 1] = {
+                kind = "row", height = ROW_HEIGHT, dim = true,
+                icon = item.icon or ICON_UNKNOWN, title = item.name, titleColour = WHITE,
+                sub = sub, where = sub,
+                extra = item.pendingName and L.TIP_KEPT_QUEST:format(item.pendingName) or nil,
+                right = "", badge = "x" .. item.count, badgeColour = GREY,
+            }
+        end
+        more("kept", #kept)
+    end
+
+    -- Hand-ins set aside with a right-click: one line until the player
+    -- opens them, then a row each, to right-click again.
+    local skipped = plan.skipped or {}
+    if #skipped > 0 and IsFolded("skipped") then
+        lines[#lines + 1] = {
+            kind = "toggle", section = "skipped", height = HEADER_HEIGHT,
+            text = L.SKIPPED_SHOW:format(#skipped),
+        }
+    elseif #skipped > 0 then
+        header(L.SECTION_SKIPPED:format(#skipped))
+        for _, quest in ipairs(skipped) do
+            lines[#lines + 1] = {
+                kind = "row", height = ROW_HEIGHT, dim = true,
+                questID = quest.id, canSkip = true,
+                icon = QuestIcon(quest), title = quest.title, titleColour = WHITE,
+                sub = L.SKIPPED_SUB, where = L.SKIPPED_SUB,
+                right = "", badge = quest.slots > 0 and L.SLOTS:format(quest.slots) or "", badgeColour = GREY,
+                items = quest.items, objectives = quest.objectives,
+                hints = { L.TIP_RESTORE },
+            }
+        end
+        lines[#lines + 1] = { kind = "toggle", section = "skipped", text = L.LESS, height = NOTE_HEIGHT }
     end
 
     -- Footer: how the way is shown, or what is missing to show it.
@@ -655,9 +806,10 @@ function UI.Render(plan)
                 toggle = NewToggle()
                 toggles[usedToggles] = toggle
             end
-            toggle.section = line.section
+            toggle.section, toggle.action = line.section, line.action
             toggle:ClearAllPoints()
-            toggle:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, y)
+            -- At the bottom of its line: one that stands for a header is taller.
+            toggle:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, y - (line.height - NOTE_HEIGHT))
             toggle.label:SetText(line.text)
             Colour(toggle.label, DISABLED)
             toggle:Show()

@@ -164,7 +164,8 @@ local function UpdateGuidance(plan, carried)
     else
         ns.Nav.Clear()
         ns.Trail.Clear()
-        if ns.state.hadTarget and #plan.ready == 0 then ns.Print(L.MSG_DONE) end
+        -- Not when the last hand-ins were only set aside.
+        if ns.state.hadTarget and #plan.ready == 0 and #(plan.skipped or {}) == 0 then ns.Print(L.MSG_DONE) end
         ns.state.announcedQuest = nil
     end
     ns.state.hadTarget = quest ~= nil
@@ -382,6 +383,39 @@ function ns.Pin(questID)
     ns.Refresh()
 end
 
+-- A right-click on a hand-in: set it aside, out of the route and of the
+-- summary, or put it back. Kept per character until the quest leaves the log.
+function ns.Skip(questID)
+    if type(DropOffCharDB) ~= "table" then return end
+    if type(DropOffCharDB.skipped) ~= "table" then DropOffCharDB.skipped = {} end
+    local skipped = DropOffCharDB.skipped
+    local plan = ns.state.plan
+    local title = "#" .. tostring(questID)
+    for _, quest in ipairs(plan and plan.all or {}) do
+        if quest.id == questID then title = quest.title end
+    end
+    local aside = not skipped[questID]
+    skipped[questID] = aside or nil
+    if aside and ns.state.pinned == questID then ns.state.pinned = nil end
+    ns.Print((aside and L.MSG_SKIPPED or L.MSG_RESTORED):format(title))
+    -- On a flight or a crossing the plan is not built again before landing:
+    -- the quest changes list in the plan in hand, so the window follows at
+    -- once. Set aside, the hand-in of the trip ends the trip: the next
+    -- refresh plans again.
+    if plan and plan.ready and plan.skipped then
+        local from, to = aside and plan.ready or plan.skipped, aside and plan.skipped or plan.ready
+        for index, quest in ipairs(from) do
+            if quest.id == questID then
+                table.remove(from, index)
+                quest.skipped = aside or nil
+                to[#to + 1] = quest
+                break
+            end
+        end
+    end
+    ns.Refresh()
+end
+
 -- The map button on a row: head there first and open the world map on it.
 function ns.ShowOnMap(questID)
     ns.state.pinned = questID
@@ -402,6 +436,7 @@ end
 local function PrintList()
     local plan = ns.Refresh()
     if plan and plan.hidden > 0 then ns.Print(L.HIDDEN_QUESTS:format(plan.hidden)) end
+    if plan and #plan.skipped > 0 then ns.Print(L.MSG_LIST_SKIPPED:format(#plan.skipped)) end
     if not plan or #plan.ready == 0 then
         ns.Print(L.MSG_LIST_EMPTY)
         return
@@ -511,6 +546,13 @@ frame:SetScript("OnEvent", function(_, event, arg1)
             end)
         end
         return
+    end
+
+    -- A quest handed in or abandoned is no longer set aside: taken again,
+    -- it comes back in the list.
+    if (event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN") and type(arg1) == "number"
+        and not ns.Secret(arg1) and type(DropOffCharDB) == "table" and type(DropOffCharDB.skipped) == "table" then
+        DropOffCharDB.skipped[arg1] = nil
     end
 
     if event == "GOSSIP_SHOW" then

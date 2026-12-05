@@ -2,8 +2,8 @@ local _, ns = ...
 local Data, Geo, Route = ns.Data, ns.Geo, ns.Route
 
 -- Builds the list the window shows: finished quests to hand in (holding bag
--- items first, quickest to reach first), quests in progress that hold items, and quest
--- items tied to nothing in the log.
+-- items first, quickest to reach first), those the player set aside, quests
+-- in progress that hold items, and quest items tied to nothing in the log.
 local Plan = {}
 ns.Plan = Plan
 
@@ -195,15 +195,22 @@ function Plan.Build()
     end
 
     -- 3. Sort quests into finished / in progress.
-    local ready, progress = {}, {}
+    local ready, progress, skipped = {}, {}, {}
     local readyItems, readyWithItems = {}, 0
+    -- Hand-ins the player set aside with a right-click (an event NPC who is
+    -- not there): out of the route, the summary and the bag hint.
+    local aside = type(DropOffCharDB) == "table" and DropOffCharDB.skipped
+    if type(aside) ~= "table" then aside = {} end
     for _, quest in ipairs(quests) do
         quest.done, quest.need = 0, #quest.objectives
         for _, objective in ipairs(quest.objectives) do
             if objective.finished then quest.done = quest.done + 1 end
         end
         quest.ready = Data.IsReady(quest)
-        if quest.ready then
+        if quest.ready and aside[quest.id] then
+            quest.skipped = true
+            skipped[#skipped + 1] = quest
+        elseif quest.ready then
             quest.target = ResolveTarget(quest)
             ready[#ready + 1] = quest
             if quest.slots > 0 then readyWithItems = readyWithItems + 1 end
@@ -214,11 +221,20 @@ function Plan.Build()
     end
     table.sort(ready, ByRoute)
     table.sort(progress, BySlots)
+    -- A mark for a quest that left the log while the addon was off would set
+    -- the quest aside again the day it is taken back. Dropped only when the
+    -- whole log was read: not at login, nor under a collapsed header.
+    if #quests > 0 and (hidden or 0) == 0 then
+        for questID in pairs(aside) do
+            if not inLog[questID] then aside[questID] = nil end
+        end
+    end
 
     -- 4. Leftovers: quest items no quest in the log wants. Only tell the
     --    player an item can go when the database proves it: every quest that
     --    uses it is handed in. An item for a quest not taken yet, or one a
-    --    quest gives as a reward (a membership card), is kept off the list.
+    --    quest gives as a reward (a membership card), goes to a list of its
+    --    own: the items to keep, each with the quest that still wants it.
     local leftovers, kept = {}, {}
     for _, item in ipairs(loose) do
         local quests, reward = Data.ItemQuests(item.id)
@@ -236,10 +252,21 @@ function Plan.Build()
             item.status = "keep"
         end
         item.quests, item.reward = quests, reward
-        if item.status ~= "keep" then leftovers[#leftovers + 1] = item else kept[#kept + 1] = item end
+        if item.status ~= "keep" then
+            leftovers[#leftovers + 1] = item
+        else
+            for _, questID in ipairs(quests or {}) do
+                if not Completed(questID) then
+                    item.pending, item.pendingName = questID, Data.QuestName(questID)
+                    break
+                end
+            end
+            kept[#kept + 1] = item
+        end
     end
     loose = leftovers
     table.sort(loose, BySlots)
+    table.sort(kept, BySlots)
 
     -- An item shared by two finished quests still frees its slots only once.
     local readySlots = 0
@@ -248,6 +275,7 @@ function Plan.Build()
     return {
         all = quests,
         ready = ready,
+        skipped = skipped,
         progress = progress,
         orphans = loose,
         kept = kept,
