@@ -10,7 +10,7 @@ Built for **WoW Forever** (interface 16001). English and French.
 
 - Scans your bags and your quest log.
 - Finds the finished quests, including deliveries that are ready the moment you accept them.
-- Sorts them: quests holding bag items first, quickest to reach first.
+- Sorts them quickest to reach first. With the bags nearly full, quests holding bag items come first.
 - Plans the trip to the first one and lists it step by step: go to the flight master, fly, take the zeppelin or the boat, walk to the hand-in. Each trip comes with a time estimate.
 - Points the arrow at the next stop of the trip, and draws the trip as a line on the world map and on the minimap.
 - Hand the quest in and everything moves to the next one.

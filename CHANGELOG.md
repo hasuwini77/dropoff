@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Each section header ends with its count, and the two lists of finished quests start the same way: "Turn in: frees bag slots (3)" and "Turn in: nothing in your bags (5)". Together they make the "8 to turn in" of the summary. In French: "À rendre : libèrent des emplacements (3)" and "À rendre : rien dans les sacs (5)".
+- Every finished quest is in one list, "Turn in (8)" (French: "À rendre (8)"), quickest to reach first, whether it holds bag items or not. Before, a quest holding items always came first, however far it was. The "+N" on a row still says what it frees.
+- When the bags are nearly full (the bag alert's threshold, 4 free slots unless changed) and a hand-in frees slots, those come first again, and a line says so: "Bags nearly full: quests holding items first".
+- Each section header ends with its count.
 - Sections show whole and the list scrolls. "Show less" folds a section to its first rows, and the choice is kept for the character. A section is never folded to hide one or two rows.
 - A row's tooltip lists every objective of its quest, the finished ones in green.
 - Click a quest in progress to see, under its row, the objectives still to do and the quest items it already holds. Click again to hide them.
