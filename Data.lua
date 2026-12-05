@@ -399,7 +399,7 @@ function Data.DebugDump()
         local info = Data.Static(quest.id)
         local entry = {
             id = quest.id, title = quest.title, complete = quest.complete, failed = quest.failed,
-            ready = quest.ready, slots = quest.slots, objectives = quest.objectives,
+            ready = quest.ready, skipped = quest.skipped, slots = quest.slots, objectives = quest.objectives,
             inDB = info ~= nil,
             dbHasObjectives = info and info.hasObjectives or nil,
             dbHasTrigger = info and info.hasTrigger or nil,

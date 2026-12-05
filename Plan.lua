@@ -2,8 +2,8 @@ local _, ns = ...
 local Data, Geo, Route = ns.Data, ns.Geo, ns.Route
 
 -- Builds the list the window shows: finished quests to hand in (holding bag
--- items first, quickest to reach first), quests in progress that hold items, and quest
--- items tied to nothing in the log.
+-- items first, quickest to reach first), those the player set aside, quests
+-- in progress that hold items, and quest items tied to nothing in the log.
 local Plan = {}
 ns.Plan = Plan
 
@@ -195,15 +195,22 @@ function Plan.Build()
     end
 
     -- 3. Sort quests into finished / in progress.
-    local ready, progress = {}, {}
+    local ready, progress, skipped = {}, {}, {}
     local readyItems, readyWithItems = {}, 0
+    -- Hand-ins the player set aside with a right-click (an event NPC who is
+    -- not there): out of the route, the summary and the bag hint.
+    local aside = type(DropOffCharDB) == "table" and DropOffCharDB.skipped
+    if type(aside) ~= "table" then aside = {} end
     for _, quest in ipairs(quests) do
         quest.done, quest.need = 0, #quest.objectives
         for _, objective in ipairs(quest.objectives) do
             if objective.finished then quest.done = quest.done + 1 end
         end
         quest.ready = Data.IsReady(quest)
-        if quest.ready then
+        if quest.ready and aside[quest.id] then
+            quest.skipped = true
+            skipped[#skipped + 1] = quest
+        elseif quest.ready then
             quest.target = ResolveTarget(quest)
             ready[#ready + 1] = quest
             if quest.slots > 0 then readyWithItems = readyWithItems + 1 end
@@ -260,6 +267,7 @@ function Plan.Build()
     return {
         all = quests,
         ready = ready,
+        skipped = skipped,
         progress = progress,
         orphans = loose,
         kept = kept,

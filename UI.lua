@@ -52,7 +52,11 @@ local rows, labels, toggles = {}, {}, {}
 -- character, in DropOffCharDB.folded[section].
 local function IsFolded(section)
     local saved = type(DropOffCharDB) == "table" and DropOffCharDB.folded
-    return type(saved) == "table" and saved[section] == true
+    local choice
+    if type(saved) == "table" then choice = saved[section] end
+    -- The hand-ins set aside start folded: the player put them out of the way.
+    if type(choice) ~= "boolean" then return section == "skipped" end
+    return choice
 end
 
 local function SetFolded(section, folded)
@@ -203,10 +207,15 @@ local function NewRow()
 
     row:SetScript("OnEnter", ShowTooltip)
     row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-    row:SetScript("OnClick", function(self)
+    -- Left: head there first, or open the detail. Right: set the hand-in aside.
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row:SetScript("OnClick", function(self, button)
         local data = self.data
         if not data or not data.questID then return end
-        if data.canPin then
+        if button == "RightButton" then
+            if not data.canSkip then return end
+            ns.Skip(data.questID)
+        elseif data.canPin then
             ns.Pin(data.questID)
         elseif data.detail then
             detail[data.questID] = not detail[data.questID] or nil
@@ -453,15 +462,18 @@ function UI.Lines(plan, compact)
         local pinned = ns.state.pinned == quest.id
         lines[#lines + 1] = {
             kind = "row", height = ROW_HEIGHT,
-            questID = quest.id, canPin = quest.target ~= nil,
+            questID = quest.id, canPin = quest.target ~= nil, canSkip = true,
             current = plan.current == quest.id,
             icon = QuestIcon(quest), title = quest.title, titleColour = GOLD,
             sub = Where(quest, plan), where = Where(quest, plan),
             right = DistanceLabel(quest.target),
             badge = quest.slots > 0 and L.SLOTS:format(quest.slots) or "", badgeColour = GREEN,
             items = quest.items, objectives = quest.objectives,
-            hints = { quest.target and (pinned and L.TIP_PINNED or L.TIP_CLICK) or nil },
+            hints = {},
         }
+        local hints = lines[#lines].hints
+        if quest.target then hints[#hints + 1] = pinned and L.TIP_PINNED or L.TIP_CLICK end
+        hints[#hints + 1] = L.TIP_SKIP
     end
 
     if compact then
@@ -472,8 +484,10 @@ function UI.Lines(plan, compact)
         for _, quest in ipairs(plan.ready) do
             if quest.id == plan.current then shown = quest end
         end
+        local aside = #(plan.skipped or {})
         if not shown then
             note(L.SUMMARY_NONE:format(plan.free), SOFT)
+            if aside > 0 then note(L.SKIPPED_NOTE:format(aside)) end
             return lines
         end
         readyRow(shown)
@@ -494,6 +508,7 @@ function UI.Lines(plan, compact)
         end
         if not plan.hasDB then note(L.NEED_QUESTIE) end
         if #plan.ready > 1 then note(L.OTHERS:format(#plan.ready - 1)) end
+        if aside > 0 then note(L.SKIPPED_NOTE:format(aside)) end
         return lines
     end
 
@@ -584,6 +599,30 @@ function UI.Lines(plan, compact)
             }
         end
         more("kept", #kept)
+    end
+
+    -- Hand-ins set aside with a right-click: one line until the player
+    -- opens them, then a row each, to right-click again.
+    local skipped = plan.skipped or {}
+    if #skipped > 0 and IsFolded("skipped") then
+        lines[#lines + 1] = {
+            kind = "toggle", section = "skipped", height = HEADER_HEIGHT,
+            text = L.SKIPPED_SHOW:format(#skipped),
+        }
+    elseif #skipped > 0 then
+        header(L.SECTION_SKIPPED:format(#skipped))
+        for _, quest in ipairs(skipped) do
+            lines[#lines + 1] = {
+                kind = "row", height = ROW_HEIGHT, dim = true,
+                questID = quest.id, canSkip = true,
+                icon = QuestIcon(quest), title = quest.title, titleColour = WHITE,
+                sub = L.SKIPPED_SUB, where = L.SKIPPED_SUB,
+                right = "", badge = quest.slots > 0 and L.SLOTS:format(quest.slots) or "", badgeColour = GREY,
+                items = quest.items, objectives = quest.objectives,
+                hints = { L.TIP_RESTORE },
+            }
+        end
+        lines[#lines + 1] = { kind = "toggle", section = "skipped", text = L.LESS, height = NOTE_HEIGHT }
     end
 
     -- Footer: how the way is shown, or what is missing to show it.
@@ -754,7 +793,8 @@ function UI.Render(plan)
             end
             toggle.section = line.section
             toggle:ClearAllPoints()
-            toggle:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, y)
+            -- At the bottom of its line: one that stands for a header is taller.
+            toggle:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, y - (line.height - NOTE_HEIGHT))
             toggle.label:SetText(line.text)
             Colour(toggle.label, DISABLED)
             toggle:Show()

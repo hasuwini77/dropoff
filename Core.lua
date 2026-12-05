@@ -164,7 +164,8 @@ local function UpdateGuidance(plan, carried)
     else
         ns.Nav.Clear()
         ns.Trail.Clear()
-        if ns.state.hadTarget and #plan.ready == 0 then ns.Print(L.MSG_DONE) end
+        -- Not when the last hand-ins were only set aside.
+        if ns.state.hadTarget and #plan.ready == 0 and #(plan.skipped or {}) == 0 then ns.Print(L.MSG_DONE) end
         ns.state.announcedQuest = nil
     end
     ns.state.hadTarget = quest ~= nil
@@ -382,6 +383,27 @@ function ns.Pin(questID)
     ns.Refresh()
 end
 
+-- A right-click on a hand-in: set it aside, out of the route and of the
+-- summary, or put it back. Kept per character until the quest leaves the log.
+function ns.Skip(questID)
+    if type(DropOffCharDB) ~= "table" then return end
+    if type(DropOffCharDB.skipped) ~= "table" then DropOffCharDB.skipped = {} end
+    local skipped = DropOffCharDB.skipped
+    local title = "#" .. tostring(questID)
+    for _, quest in ipairs(ns.state.plan and ns.state.plan.all or {}) do
+        if quest.id == questID then title = quest.title end
+    end
+    if skipped[questID] then
+        skipped[questID] = nil
+        ns.Print(L.MSG_RESTORED:format(title))
+    else
+        skipped[questID] = true
+        if ns.state.pinned == questID then ns.state.pinned = nil end
+        ns.Print(L.MSG_SKIPPED:format(title))
+    end
+    ns.Refresh()
+end
+
 -- The map button on a row: head there first and open the world map on it.
 function ns.ShowOnMap(questID)
     ns.state.pinned = questID
@@ -511,6 +533,13 @@ frame:SetScript("OnEvent", function(_, event, arg1)
             end)
         end
         return
+    end
+
+    -- A quest handed in or abandoned is no longer set aside: taken again,
+    -- it comes back in the list.
+    if (event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN") and type(arg1) == "number"
+        and not ns.Secret(arg1) and type(DropOffCharDB) == "table" and type(DropOffCharDB.skipped) == "table" then
+        DropOffCharDB.skipped[arg1] = nil
     end
 
     if event == "GOSSIP_SHOW" then

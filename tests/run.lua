@@ -1792,6 +1792,140 @@ test("the tooltip of a leftover item has its whole line", function()
     check(Has(TooltipOf(RowTitled(ns, "Old Token")), ns.L.ORPHAN_LEFTOVER), "the advice the row may cut short")
 end)
 
+test("a right-click sets a hand-in aside: out of the route and of the summary", function()
+    Scene()
+    local ns = Load()
+    ns.Toggle()
+    check(Has(TooltipOf(RowTitled(ns, "Pelts")), ns.L.TIP_SKIP), "the tooltip says a right-click skips it")
+    eq(LiveWaypoints()[1].title, "Pelts (Tanner)", "the arrow starts on Pelts")
+
+    RowTitled(ns, "Pelts"):Click("RightButton")
+    eq(DropOffCharDB.skipped[1], true, "saved for this character")
+    eq(Titles(ns.state.plan.ready), "Letter,Tusks,Report", "out of the hand-ins")
+    eq(Titles(ns.state.plan.skipped), "Pelts", "and among those set aside")
+    eq(LiveWaypoints()[1].title, "Letter (Courier)", "the arrow goes to the next one")
+    eq(DropOffFrame.summary.text, "3 to turn in · frees 2 slots · 10 free", "the summary no longer counts it")
+    check(RowTitled(ns, "Pelts") == nil, "its row is gone")
+    check(ChatHas(ns.L.MSG_SKIPPED:format("Pelts")), "the chat says where it went")
+    local fold = FoldLine(ns, "skipped")
+    check(fold, "one line for what was set aside")
+    eq(fold.label:GetText(), ns.L.SKIPPED_SHOW:format(1), "with its count")
+
+    Advance(10)
+    eq(LiveWaypoints()[1].title, "Letter (Courier)", "the refreshes do not bring it back")
+
+    fold:Click()
+    local row = RowTitled(ns, "Pelts")
+    check(row, "opened: a row for it")
+    eq(row.data.sub, ns.L.SKIPPED_SUB, "that says how to put it back")
+    check(Has(TooltipOf(row), ns.L.TIP_RESTORE), "and so does its tooltip")
+    check(not row.map:IsShown(), "no map button on it")
+    row:Click()
+    eq(LiveWaypoints()[1].title, "Letter (Courier)", "a left click on it does nothing")
+
+    row:Click("RightButton")
+    eq(DropOffCharDB.skipped[1], nil, "a second right-click puts it back")
+    eq(Titles(ns.state.plan.ready), "Pelts,Letter,Tusks,Report", "in the hand-ins again")
+    eq(LiveWaypoints()[1].title, "Pelts (Tanner)", "and the arrow is back on it")
+    check(ChatHas(ns.L.MSG_RESTORED:format("Pelts")), "the chat says so")
+    check(not FoldLine(ns, "skipped"), "nothing set aside any more")
+end)
+
+test("a hand-in set aside stays so after a reload, until the quest leaves the log", function()
+    Scene()
+    local ns = Load()
+    DropOffCharDB.skipped = { [1] = true }
+    ns.Toggle()
+    eq(LiveWaypoints()[1].title, "Letter (Courier)", "skipped from the start")
+    eq(ns.state.plan.readySlots, 2, "its slots are not promised")
+    eq(ns.state.plan.readyWithItems, 2, "nor counted in the bag hint")
+
+    Fire(ns, "QUEST_REMOVED", 1)
+    eq(DropOffCharDB.skipped[1], nil, "handed in or abandoned: the mark goes")
+    DropOffCharDB.skipped[3] = true
+    Fire(ns, "QUEST_TURNED_IN", 3, 100, 0)
+    eq(DropOffCharDB.skipped[3], nil, "on a hand-in too")
+end)
+
+test("setting the pinned hand-in aside unpins it", function()
+    Scene()
+    local ns = Load()
+    ns.Toggle()
+    ns.Pin(2)
+    eq(LiveWaypoints()[1].title, "Tusks (Hunter)", "pinned")
+    RowTitled(ns, "Tusks"):Click("RightButton")
+    eq(ns.state.pinned, nil, "no longer pinned")
+    eq(LiveWaypoints()[1].title, "Pelts (Tanner)", "back to the quickest")
+end)
+
+test("a quest in progress or a leftover item cannot be set aside", function()
+    Scene()
+    world.items[601] = { name = "Old Token", class = 12 }
+    Put(601, 2)
+    local ns = Load()
+    ns.Toggle()
+    RowTitled(ns, "Tails"):Click("RightButton")
+    RowTitled(ns, "Old Token"):Click("RightButton")
+    eq(next(DropOffCharDB.skipped or {}), nil, "nothing saved")
+    check(not Has(Notes(ns), "  Scorpid Tail: 1/6"), "and a right-click does not open the detail")
+end)
+
+test("with every hand-in set aside: no arrow, and nothing claims the work is done", function()
+    Scene()
+    local ns = Load()
+    ns.Toggle()
+    world.chat = {}
+    for _, title in ipairs({ "Pelts", "Letter", "Tusks", "Report" }) do
+        RowTitled(ns, title):Click("RightButton")
+    end
+    eq(#ns.state.plan.ready, 0, "nothing left in the route")
+    eq(#LiveWaypoints(), 0, "no arrow")
+    eq(DropOffFrame.summary.text, "Nothing to turn in · 10 free slots", "the summary says so")
+    check(not ChatHas(ns.L.MSG_DONE), "the chat does not say everything is handed in")
+    eq(FoldLine(ns, "skipped").label:GetText(), ns.L.SKIPPED_SHOW:format(4), "the four are one click away")
+
+    DropOffFrame.size:Click()
+    check(HasLabel(ns, ns.L.SKIPPED_NOTE:format(4)), "the small window says four are set aside")
+end)
+
+test("the small window: a right-click on its row moves on to the next hand-in", function()
+    Scene()
+    local ns = Load()
+    DropOffCharDB.compact = true
+    ns.Toggle()
+    eq(ns.UI.Rows()[1].data.title, "Pelts", "the first hand-in")
+    ns.UI.Rows()[1]:Click("RightButton")
+    eq(#ns.UI.Rows(), 1, "still one row")
+    eq(ns.UI.Rows()[1].data.title, "Letter", "the next one")
+    check(HasLabel(ns, ns.L.SKIPPED_NOTE:format(1)), "and a line says one is set aside")
+end)
+
+test("the snapshot records the hand-ins set aside", function()
+    Scene()
+    local ns = Load()
+    DropOffCharDB.skipped = { [1] = true }
+    SlashCmdList.DROPOFF("debug")
+    local flagged = {}
+    for _, quest in ipairs(DropOffDB.snapshot.quests) do
+        if quest.skipped then flagged[#flagged + 1] = quest.id end
+    end
+    eq(table.concat(flagged, ","), "1", "only that one")
+end)
+
+test("French: a hand-in set aside", function()
+    Scene()
+    world.locale = "frFR"
+    local ns = Load()
+    ns.Toggle()
+    check(Has(TooltipOf(RowTitled(ns, "Pelts")), "Clic droit : ignorer cette quête"), "the hint")
+    RowTitled(ns, "Pelts"):Click("RightButton")
+    eq(FoldLine(ns, "skipped").label:GetText(), "Ignorées (1) : clic pour voir", "the folded line")
+    check(ChatHas("ignorée : Pelts."), "the chat line")
+    FoldLine(ns, "skipped"):Click()
+    check(HasLabel(ns, "Ignorées (1)"), "the header once opened")
+    eq(RowTitled(ns, "Pelts").data.sub, "Ignorée : clic droit pour la remettre", "the row")
+end)
+
 test("nothing to turn in", function()
     NewWorld()
     local ns = Load()
