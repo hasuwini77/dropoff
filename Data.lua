@@ -261,7 +261,7 @@ local function ModernLog()
                 for _, objective in ipairs(objectives) do
                     if type(objective) == "table" then
                         quest.objectives[#quest.objectives + 1] = {
-                            text = type(objective.text) == "string" and objective.text or "",
+                            text = type(objective.text) == "string" and not Secret(objective.text) and objective.text or "",
                             kind = objective.type,
                             finished = objective.finished and true or false,
                         }
@@ -297,7 +297,7 @@ local function LegacyLog()
             for line = 1, count do
                 local text, kind, finished = Try(rawget(_G, "GetQuestLogLeaderBoard"), line, index)
                 quest.objectives[#quest.objectives + 1] = {
-                    text = type(text) == "string" and text or "",
+                    text = type(text) == "string" and not Secret(text) and text or "",
                     kind = kind,
                     finished = finished and true or false,
                 }

@@ -385,7 +385,7 @@ local function InstallGlobals()
         GetActiveQuests = function() return world.gossip and world.gossip.active or {} end,
         SelectOption = function(id) world.picked[#world.picked + 1] = id end,
     }
-    issecretvalue = function(value) return value == SECRET end
+    issecretvalue = function(value) return value == SECRET or (world.secretText ~= nil and value == world.secretText) end
     NUM_BAG_SLOTS = 4
     UIParent = Widget()
     Minimap = world.minimap and Widget() or nil
@@ -1742,6 +1742,18 @@ test("the tooltip of a quest lists every objective, done or not", function()
     check(Has(tip, ns.L.TIP_PINNED) or Has(tip, ns.L.TIP_CLICK), "with the hint of a hand-in")
 end)
 
+test("an objective text the game keeps secret is left out, without an error", function()
+    Scene()
+    world.secretText = "Scorpid Tail: 1/6"
+    local ns = Load()
+    ns.Toggle()
+    eq(ns.state.plan.progress[1].objectives[1].text, "", "read as an empty text")
+    check(not Has(TooltipOf(RowTitled(ns, "Tails")), "Scorpid Tail: 1/6"), "not in the tooltip")
+    RowTitled(ns, "Tails"):Click()
+    check(Has(Notes(ns), "  " .. ns.L.DETAIL_ITEM:format("Scorpid Tail", 1)), "the detail still lists what is held")
+    check(not ChatHas("error"), "no error")
+end)
+
 test("a click on a quest in progress lists what is left to do, and what it holds", function()
     Scene()
     world.quests[4].objectives = {
@@ -1923,7 +1935,7 @@ test("French: a hand-in set aside", function()
     check(ChatHas("ignorée : Pelts."), "the chat line")
     FoldLine(ns, "skipped"):Click()
     check(HasLabel(ns, "Ignorées (1)"), "the header once opened")
-    eq(RowTitled(ns, "Pelts").data.sub, "Ignorée : clic droit pour la remettre", "the row")
+    eq(RowTitled(ns, "Pelts").data.sub, "Clic droit pour la remettre", "the row")
 end)
 
 test("nothing to turn in", function()
