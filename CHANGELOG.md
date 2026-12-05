@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Each section header ends with its count, and the two lists of finished quests start the same way: "Turn in: frees bag slots (3)" and "Turn in: nothing in your bags (5)". Together they make the "8 to turn in" of the summary. In French: "À rendre : libèrent des emplacements (3)" and "À rendre : rien dans les sacs (5)".
+- Sections show whole and the list scrolls. "Show less" folds a section to its first rows, and the choice is kept for the character. A section is never folded to hide one or two rows.
+- A row's tooltip lists every objective of its quest, the finished ones in green.
+- Click a quest in progress to see, under its row, the objectives still to do and the quest items it already holds. Click again to hide them.
+- The hand-in the arrow points at lists, under its route, the quest items it takes out of your bags.
+- New section "Quest items to keep": quest rewards and items for a quest not handed in yet, each with the reason. The tooltip names the quest when QuestieDB knows it. What DropOff calls droppable has not changed.
+- Right-click a hand-in to set it aside, for one you cannot do now (an event NPC who is not there). It leaves the route, the summary and the bag hint, and sits under "Skipped (N)" at the bottom of the window. Right-click it there to put it back. Kept for the character until the quest is handed in or abandoned.
+- The fold line under a section turns gold under the pointer again: it threw an error instead.
+- `/dropoff debug` records the day and time of the snapshot, and the hand-ins set aside.
+- None of the above is checked in game yet.
 - Items that start a quest are listed even when the game does not file them as quest items (Tainted Globe of Water): "Starts a quest: use it". DropOff asks QuestieDB and the game. Once the quest is in your log or done, the item is no longer listed as a starter. Not yet checked in game.
 
 ## 0.9.1
