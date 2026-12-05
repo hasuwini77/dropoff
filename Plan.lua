@@ -1,9 +1,10 @@
 local _, ns = ...
 local Data, Geo, Route = ns.Data, ns.Geo, ns.Route
 
--- Builds the list the window shows: finished quests to hand in (holding bag
--- items first, quickest to reach first), those the player set aside, quests
--- in progress that hold items, and quest items tied to nothing in the log.
+-- Builds the list the window shows: finished quests to hand in (quickest to
+-- reach first; with the bags nearly full, those holding bag items first),
+-- those the player set aside, quests in progress that hold items, and quest
+-- items tied to nothing in the log.
 local Plan = {}
 ns.Plan = Plan
 
@@ -84,9 +85,15 @@ local function ResolveTarget(quest)
     return best
 end
 
+-- With room in the bags every hand-in counts the same and the quickest
+-- comes first. Nearly full (the bag alert's threshold), the hand-ins that
+-- free slots come first. Set by Plan.Build before it sorts.
+local itemsFirst = false
+local NEARLY_FULL = 4   -- when the saved threshold cannot be read
+
 local function ByRoute(a, b)
     local aItems, bItems = a.slots > 0, b.slots > 0
-    if aItems ~= bItems then return aItems end
+    if itemsFirst and aItems ~= bItems then return aItems end
     -- By travel time first: every quest with one comes before those without,
     -- which fall back to yards. One rule per pair keeps the order consistent.
     local ae, be = a.target and a.target.eta, b.target and b.target.eta
@@ -219,6 +226,8 @@ function Plan.Build()
             progress[#progress + 1] = quest
         end
     end
+    local threshold = type(DropOffDB) == "table" and tonumber(DropOffDB.alertFree) or NEARLY_FULL
+    itemsFirst = readyWithItems > 0 and free <= threshold
     table.sort(ready, ByRoute)
     table.sort(progress, BySlots)
     -- A mark for a quest that left the log while the addon was off would set
@@ -275,6 +284,7 @@ function Plan.Build()
     return {
         all = quests,
         ready = ready,
+        itemsFirst = itemsFirst,
         skipped = skipped,
         progress = progress,
         orphans = loose,

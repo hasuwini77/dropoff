@@ -726,7 +726,8 @@ end
 -- The standard scene: Horde player in Durotar at 40,50.
 --   Q1  finished, 2 slots of item 100, handed in 100 yd away (Durotar 50,50)
 --   Q2  all objectives done but not flagged complete, item 200, Barrens (far)
---   Q3  finished, no items, 10 yd away
+--   Q3  finished, no items, the farthest (Barrens): the order of the list is
+--       the same by distance alone and with the quests holding items first
 --   Q4  in progress, holds item 300
 --   Q5  failed
 --   Q6  delivery (no objectives), source item 400, 300 yd away
@@ -763,7 +764,7 @@ local function Scene()
     world.db.npcs = {
         [10] = { name = "Tanner", spawns = { [14] = { { 50, 50 } } }, friendlyToFaction = "H" },
         [20] = { name = "Hunter", spawns = { [17] = { { 50, 50 } } }, friendlyToFaction = "AH" },
-        [30] = { name = "Scout", spawns = { [14] = { { 41, 50 } } }, friendlyToFaction = "H" },
+        [30] = { name = "Scout", spawns = { [17] = { { 90, 50 } } }, friendlyToFaction = "H" },
         [60] = { name = "Courier", spawns = { [14] = { { 70, 50 } } } },
     }
     return world
@@ -818,7 +819,7 @@ test("special bags do not count as free space", function()
     eq(free, 10, "quiver ignored")
 end)
 
-test("finished quests: items first, nearest first", function()
+test("finished quests: nearest first", function()
     Scene()
     local ns = Load()
     local plan = ns.Plan.Build()
@@ -912,8 +913,8 @@ test("another continent sorts after known distances", function()
     world.db.npcs[10].spawns = { [12] = { { 50, 50 } } }
     local ns = Load()
     local plan = ns.Plan.Build()
-    eq(Titles(plan.ready), "Letter,Tusks,Pelts,Report", "far quest last among item quests")
-    local pelts = plan.ready[3]
+    eq(Titles(plan.ready), "Letter,Tusks,Report,Pelts", "the far quest comes last")
+    local pelts = plan.ready[4]
     eq(pelts.target.dist, nil, "no distance across continents")
     check(pelts.target.far, "flagged far")
 end)
@@ -1193,6 +1194,84 @@ test("the pointer over a fold line lights it, without an error", function()
     eq(seen and seen[2], 0.82, "gold under the pointer")
     toggle.scripts.OnLeave(toggle)
     eq(seen and seen[2], 0.5, "grey again after")
+end)
+
+-- The standard scene with its hand-in that holds no item (Report) 10 yd
+-- away: nearer than every quest holding items.
+local function ReportNextDoor()
+    Scene()
+    world.db.npcs[30].spawns = { [14] = { { 41, 50 } } }
+end
+
+test("a hand-in with no item, nearer than the others, comes first", function()
+    ReportNextDoor()
+    local ns = Load()
+    ns.Toggle()
+    local plan = ns.state.plan
+    eq(Titles(plan.ready), "Report,Pelts,Letter,Tusks", "by distance, items or not")
+    check(not plan.itemsFirst, "10 free slots: no reason to favour the items")
+    eq(LiveWaypoints()[1].title, "Report (Scout)", "the arrow is on the nearest")
+    check(HasLabel(ns, ns.L.SECTION_READY:format(4)), "one list of four")
+    check(not HasLabel(ns, ns.L.READY_ITEMS_FIRST), "with no note about the order")
+    local rows = ns.UI.Rows()
+    eq(rows[1].data.badge, "", "the first row frees no slot")
+    eq(rows[2].data.badge, "+2", "the next one says what it frees")
+end)
+
+test("with the bags nearly full, the hand-ins that free slots come first again", function()
+    ReportNextDoor()
+    for _ = 1, 6 do Put(900, 20) end
+    local ns = Load()
+    ns.Toggle()
+    local plan = ns.state.plan
+    eq(plan.free, 4, "four free slots: the bag alert's threshold")
+    check(plan.itemsFirst, "items first")
+    eq(Titles(plan.ready), "Pelts,Letter,Tusks,Report", "quests holding items, then the others")
+    eq(LiveWaypoints()[1].title, "Pelts (Tanner)", "the arrow is on the nearest that frees slots")
+    check(HasLabel(ns, ns.L.READY_ITEMS_FIRST), "and the window says why the order changed")
+
+    -- One slot more: back to the quickest first.
+    world.bags[0].slots[#world.bags[0].slots] = nil
+    Fire(ns, "BAG_UPDATE_DELAYED")
+    Advance(1)
+    eq(ns.state.plan.free, 5, "five free slots")
+    eq(Titles(ns.state.plan.ready), "Report,Pelts,Letter,Tusks", "the nearest first again")
+    check(not HasLabel(ns, ns.L.READY_ITEMS_FIRST), "and the note is gone")
+end)
+
+test("nearly full with no hand-in that frees a slot: the order stays the quickest first", function()
+    NewWorld()
+    world.items = { [900] = { name = "Linen Cloth", class = 7 } }
+    for _ = 1, 13 do Put(900, 20) end
+    world.quests = {
+        { id = 3, title = "Report", complete = true, objectives = { { "Speak to the scout", "event", true } } },
+    }
+    world.db.quests = { [3] = { objectives = {}, finishedBy = { { 30 } } } }
+    world.db.npcs = { [30] = { name = "Scout", spawns = { [14] = { { 41, 50 } } }, friendlyToFaction = "H" } }
+    local ns = Load()
+    ns.Toggle()
+    check(ns.state.plan.free <= 4, "nearly full: " .. ns.state.plan.free)
+    check(not ns.state.plan.itemsFirst, "nothing to favour")
+    check(not HasLabel(ns, ns.L.READY_ITEMS_FIRST), "no note")
+end)
+
+test("the threshold is the bag alert's, when it was changed", function()
+    ReportNextDoor()
+    local ns = Load()
+    DropOffDB.alertFree = 10
+    eq(Titles(ns.Plan.Build().ready), "Pelts,Letter,Tusks,Report", "10 free slots count as nearly full")
+    DropOffDB.alertFree = "broken"
+    eq(Titles(ns.Plan.Build().ready), "Report,Pelts,Letter,Tusks", "an unreadable setting falls back to 4")
+end)
+
+test("French: one list, and the note when the bags are nearly full", function()
+    ReportNextDoor()
+    for _ = 1, 6 do Put(900, 20) end
+    world.locale = "frFR"
+    local ns = Load()
+    ns.Toggle()
+    check(HasLabel(ns, "À rendre (4)"), "the header")
+    check(HasLabel(ns, "Sacs presque pleins : quêtes avec objets d'abord"), "the note")
 end)
 
 test("an item shared by two finished quests frees its slots once", function()
@@ -1680,9 +1759,9 @@ test("the window lists every section", function()
     for _, line in ipairs(ns.UI.Lines(ns.state.plan)) do
         if line.kind == "label" then labels[line.text] = true else titles[#titles + 1] = line.title end
     end
-    check(labels["Turn in: frees bag slots (3)"], "ready header, with its count")
-    check(labels["Turn in: nothing in your bags (1)"], "ready without items header: the two add up to the summary")
-    eq(DropOffFrame.summary.text, "4 to turn in · frees 4 slots · 9 free", "3 + 1 = the summary's 4")
+    check(labels["Turn in (4)"], "one header for every finished quest, with its count")
+    eq(DropOffFrame.summary.text, "4 to turn in · frees 4 slots · 9 free", "the count of the summary")
+    check(not labels[ns.L.READY_ITEMS_FIRST], "nothing about the order while the bags have room")
     check(labels["In progress, holding items (1)"], "progress header")
     check(labels["Quest items without a quest (1)"], "leftovers header")
     check(labels[ns.L.NAV_TOMTOM], "navigation footer")
@@ -1985,8 +2064,7 @@ test("French client", function()
     ns.Toggle()
     eq(DropOffFrame.summary.text, "4 à rendre · libère 4 emplacements · 10 libres", "summary in French")
     check(ChatHas("prochaine quête à rendre : Pelts (Tanner) (100 m)"), "announcement in French")
-    check(HasLabel(ns, "À rendre : libèrent des emplacements (3)"), "first header, with its count")
-    check(HasLabel(ns, "À rendre : rien dans les sacs (1)"), "second header starts the same way")
+    check(HasLabel(ns, "À rendre (4)"), "the header, with its count")
     check(HasLabel(ns, "En cours, avec des objets (1)"), "progress header")
 end)
 

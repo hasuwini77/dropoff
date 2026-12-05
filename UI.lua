@@ -19,7 +19,7 @@ local ICON_UNKNOWN = "Interface\\Icons\\INV_Misc_QuestionMark"
 local ICON_MAP = "Interface\\Icons\\INV_Misc_Map_01"
 
 -- How many rows a section keeps once the player folds it with "Show less".
-local LIMIT = { ready = 8, readyNoItems = 4, progress = 4, orphans = 4, kept = 4 }
+local LIMIT = { ready = 8, progress = 4, orphans = 4, kept = 4 }
 -- A section folds only when that hides at least this many rows: a line
 -- saying "+2 more" would save one line of room.
 local FOLD_MIN = 3
@@ -529,18 +529,14 @@ function UI.Lines(plan, compact)
 
     if (plan.hidden or 0) > 0 then note(L.HIDDEN_QUESTS:format(plan.hidden)) end
 
-    local withItems, withoutItems = {}, {}
-    for _, quest in ipairs(plan.ready) do
-        local bucket = quest.slots > 0 and withItems or withoutItems
-        bucket[#bucket + 1] = quest
-    end
-
-    local function readySection(list, title, section)
-        if #list == 0 then return end
-        -- The two counts add up to the summary's "N to turn in".
-        header(title:format(#list))
-        for index = 1, shownOf(section, #list) do
-            local quest = list[index]
+    -- Every finished quest in one list, in the order of the plan: its
+    -- count is the summary's "N to turn in".
+    if #plan.ready > 0 then
+        header(L.SECTION_READY:format(#plan.ready))
+        -- The order is not the quickest first: say why.
+        if plan.itemsFirst then note(L.READY_ITEMS_FIRST) end
+        for index = 1, shownOf("ready", #plan.ready) do
+            local quest = plan.ready[index]
             readyRow(quest)
             -- The hand-in the arrow points at: how to get there, and what
             -- it takes out of the bags.
@@ -549,10 +545,8 @@ function UI.Lines(plan, compact)
                 held(quest)
             end
         end
-        more(section, #list)
+        more("ready", #plan.ready)
     end
-    readySection(withItems, L.SECTION_READY, "ready")
-    readySection(withoutItems, L.SECTION_READY_NOITEMS, "readyNoItems")
 
     if #plan.progress > 0 then
         header(L.SECTION_PROGRESS:format(#plan.progress))
