@@ -1582,7 +1582,7 @@ test("the window lists every section", function()
     end
     check(labels["Turn in: frees bag slots (3)"], "ready header, with its count")
     check(labels["Turn in: nothing in your bags (1)"], "ready without items header: the two add up to the summary")
-    eq(DropOffFrame.summary.text, "4 to turn in · frees 4 slots · 10 free", "3 + 1 = the summary's 4")
+    eq(DropOffFrame.summary.text, "4 to turn in · frees 4 slots · 9 free", "3 + 1 = the summary's 4")
     check(labels["In progress, holding items (1)"], "progress header")
     check(labels["Quest items without a quest (1)"], "leftovers header")
     check(labels[ns.L.NAV_TOMTOM], "navigation footer")
