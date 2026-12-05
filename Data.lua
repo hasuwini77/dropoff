@@ -358,6 +358,8 @@ end
 function Data.DebugDump()
     local dump = {
         version = ns.version,
+        -- When it was taken: a snapshot read days later says so itself.
+        at = type(date) == "function" and date("%Y-%m-%d %H:%M") or nil,
         locale = type(GetLocale) == "function" and GetLocale() or nil,
         build = { Try(rawget(_G, "GetBuildInfo")) },
         faction = Try(rawget(_G, "UnitFactionGroup"), "player"),

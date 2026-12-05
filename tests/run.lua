@@ -334,7 +334,7 @@ local function InstallGlobals()
 
     GetLocale = function() return world.locale end
     GetTime = function() return now end
-    date = function() return "00:00:00" end
+    date = function(format) return format == "%Y-%m-%d %H:%M" and "2026-12-05 15:00" or "00:00:00" end
     GetBuildInfo = function() return "1.60.1", "70938", "Nov 1 2026", 16001 end
     UnitFactionGroup = function() return world.faction end
     InCombatLockdown = function() return world.combat or false end
@@ -2066,6 +2066,7 @@ test("the snapshot records the quest the arrow points at", function()
     SlashCmdList.DROPOFF("debug")
     eq(DropOffDB.snapshot.current, 1, "current quest while guiding")
     eq(DropOffDB.snapshot.hiddenQuests, 0, "hidden count recorded")
+    eq(DropOffDB.snapshot.at, "2026-12-05 15:00", "and the day and time it was taken")
 end)
 
 ---------------------------------------------------------------------------
