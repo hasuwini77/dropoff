@@ -450,7 +450,8 @@ function UI.Lines(plan, compact)
 
     local function readySection(list, title, section)
         if #list == 0 then return end
-        header(title)
+        -- The two counts add up to the summary's "N to turn in".
+        header(title:format(#list))
         for index = 1, math.min(#list, limitFor(section, LIMIT[section])) do
             local quest = list[index]
             readyRow(quest)
@@ -462,7 +463,7 @@ function UI.Lines(plan, compact)
     readySection(withoutItems, L.SECTION_READY_NOITEMS, "readyNoItems")
 
     if #plan.progress > 0 then
-        header(L.SECTION_PROGRESS)
+        header(L.SECTION_PROGRESS:format(#plan.progress))
         for index = 1, math.min(#plan.progress, limitFor("progress", LIMIT.progress)) do
             local quest = plan.progress[index]
             lines[#lines + 1] = {
@@ -477,7 +478,7 @@ function UI.Lines(plan, compact)
     end
 
     if #plan.orphans > 0 then
-        header(L.SECTION_ORPHANS)
+        header(L.SECTION_ORPHANS:format(#plan.orphans))
         for index = 1, math.min(#plan.orphans, limitFor("orphans", LIMIT.orphans)) do
             local item = plan.orphans[index]
             lines[#lines + 1] = {
