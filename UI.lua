@@ -246,6 +246,13 @@ local function NewToggle()
     button.label:SetPoint("LEFT", button, "LEFT", 0, 0)
     button.label:SetJustifyH("LEFT")
     button:SetScript("OnClick", function(self)
+        -- In the small window: the whole list, with the hand-ins set aside
+        -- in sight, where a right-click puts one back.
+        if self.action == "full" then
+            SetFolded("skipped", false)
+            UI.SetCompact(false)
+            return
+        end
         if not self.section then return end
         SetFolded(self.section, not IsFolded(self.section))
         if ns.state.plan then UI.Render(ns.state.plan) end
@@ -484,10 +491,18 @@ function UI.Lines(plan, compact)
         for _, quest in ipairs(plan.ready) do
             if quest.id == plan.current then shown = quest end
         end
-        local aside = #(plan.skipped or {})
+        -- The hand-ins set aside have their rows in the whole list only:
+        -- a line to click takes the player there.
+        local function aside()
+            local count = #(plan.skipped or {})
+            if count == 0 then return end
+            lines[#lines + 1] = {
+                kind = "toggle", action = "full", height = NOTE_HEIGHT, text = L.SKIPPED_NOTE:format(count),
+            }
+        end
         if not shown then
             note(L.SUMMARY_NONE:format(plan.free), SOFT)
-            if aside > 0 then note(L.SKIPPED_NOTE:format(aside)) end
+            aside()
             return lines
         end
         readyRow(shown)
@@ -508,7 +523,7 @@ function UI.Lines(plan, compact)
         end
         if not plan.hasDB then note(L.NEED_QUESTIE) end
         if #plan.ready > 1 then note(L.OTHERS:format(#plan.ready - 1)) end
-        if aside > 0 then note(L.SKIPPED_NOTE:format(aside)) end
+        aside()
         return lines
     end
 
@@ -791,7 +806,7 @@ function UI.Render(plan)
                 toggle = NewToggle()
                 toggles[usedToggles] = toggle
             end
-            toggle.section = line.section
+            toggle.section, toggle.action = line.section, line.action
             toggle:ClearAllPoints()
             -- At the bottom of its line: one that stands for a header is taller.
             toggle:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, y - (line.height - NOTE_HEIGHT))

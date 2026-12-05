@@ -389,17 +389,29 @@ function ns.Skip(questID)
     if type(DropOffCharDB) ~= "table" then return end
     if type(DropOffCharDB.skipped) ~= "table" then DropOffCharDB.skipped = {} end
     local skipped = DropOffCharDB.skipped
+    local plan = ns.state.plan
     local title = "#" .. tostring(questID)
-    for _, quest in ipairs(ns.state.plan and ns.state.plan.all or {}) do
+    for _, quest in ipairs(plan and plan.all or {}) do
         if quest.id == questID then title = quest.title end
     end
-    if skipped[questID] then
-        skipped[questID] = nil
-        ns.Print(L.MSG_RESTORED:format(title))
-    else
-        skipped[questID] = true
-        if ns.state.pinned == questID then ns.state.pinned = nil end
-        ns.Print(L.MSG_SKIPPED:format(title))
+    local aside = not skipped[questID]
+    skipped[questID] = aside or nil
+    if aside and ns.state.pinned == questID then ns.state.pinned = nil end
+    ns.Print((aside and L.MSG_SKIPPED or L.MSG_RESTORED):format(title))
+    -- On a flight or a crossing the plan is not built again before landing:
+    -- the quest changes list in the plan in hand, so the window follows at
+    -- once. Set aside, the hand-in of the trip ends the trip: the next
+    -- refresh plans again.
+    if plan and plan.ready and plan.skipped then
+        local from, to = aside and plan.ready or plan.skipped, aside and plan.skipped or plan.ready
+        for index, quest in ipairs(from) do
+            if quest.id == questID then
+                table.remove(from, index)
+                quest.skipped = aside or nil
+                to[#to + 1] = quest
+                break
+            end
+        end
     end
     ns.Refresh()
 end
@@ -424,6 +436,7 @@ end
 local function PrintList()
     local plan = ns.Refresh()
     if plan and plan.hidden > 0 then ns.Print(L.HIDDEN_QUESTS:format(plan.hidden)) end
+    if plan and #plan.skipped > 0 then ns.Print(L.MSG_LIST_SKIPPED:format(#plan.skipped)) end
     if not plan or #plan.ready == 0 then
         ns.Print(L.MSG_LIST_EMPTY)
         return

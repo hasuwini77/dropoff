@@ -221,6 +221,14 @@ function Plan.Build()
     end
     table.sort(ready, ByRoute)
     table.sort(progress, BySlots)
+    -- A mark for a quest that left the log while the addon was off would set
+    -- the quest aside again the day it is taken back. Dropped only when the
+    -- whole log was read: not at login, nor under a collapsed header.
+    if #quests > 0 and (hidden or 0) == 0 then
+        for questID in pairs(aside) do
+            if not inLog[questID] then aside[questID] = nil end
+        end
+    end
 
     -- 4. Leftovers: quest items no quest in the log wants. Only tell the
     --    player an item can go when the database proves it: every quest that

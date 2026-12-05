@@ -8,7 +8,7 @@
 - Click a quest in progress to see, under its row, the objectives still to do and the quest items it already holds. Click again to hide them.
 - The hand-in the arrow points at lists, under its route, the quest items it takes out of your bags.
 - New section "Quest items to keep": quest rewards and items for a quest not handed in yet, each with the reason. The tooltip names the quest when QuestieDB knows it. What DropOff calls droppable has not changed.
-- Right-click a hand-in to set it aside, for one you cannot do now (an event NPC who is not there). It leaves the route, the summary and the bag hint, and sits under "Skipped (N)" at the bottom of the window. Right-click it there to put it back. Kept for the character until the quest is handed in or abandoned.
+- Right-click a hand-in to set it aside, for one you cannot do now (an event NPC who is not there). It leaves the route, the summary and the bag hint, and sits under "Skipped (N)" at the bottom of the window. Right-click it there to put it back. Kept for the character until the quest is handed in or abandoned. It works during a flight or a crossing too. In the small window, a line "Skipped: N (click to see them)" opens the whole list on them, and `/dropoff list` says how many are set aside.
 - The fold line under a section turns gold under the pointer again: it threw an error instead.
 - `/dropoff debug` records the day and time of the snapshot, and the hand-ins set aside.
 - None of the above is checked in game yet.

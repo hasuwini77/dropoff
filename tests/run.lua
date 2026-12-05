@@ -1896,8 +1896,39 @@ test("with every hand-in set aside: no arrow, and nothing claims the work is don
     check(not ChatHas(ns.L.MSG_DONE), "the chat does not say everything is handed in")
     eq(FoldLine(ns, "skipped").label:GetText(), ns.L.SKIPPED_SHOW:format(4), "the four are one click away")
 
+    world.chat = {}
+    SlashCmdList.DROPOFF("list")
+    check(ChatHas(ns.L.MSG_LIST_SKIPPED:format(4)), "/dropoff list says four are set aside")
+
     DropOffFrame.size:Click()
-    check(HasLabel(ns, ns.L.SKIPPED_NOTE:format(4)), "the small window says four are set aside")
+    local line = ns.UI.Toggles()[1]
+    eq(line and line.label:GetText(), ns.L.SKIPPED_NOTE:format(4), "the small window says four are set aside")
+    line:Click()
+    check(not ns.UI.IsCompact(), "a click on that line opens the whole list")
+    check(RowTitled(ns, "Pelts") and RowTitled(ns, "Report"), "with their rows in sight")
+    RowTitled(ns, "Pelts"):Click("RightButton")
+    eq(LiveWaypoints()[1].title, "Pelts (Tanner)", "where a right-click puts one back")
+end)
+
+test("a mark for a quest that is no longer in the log is dropped, once the whole log is read", function()
+    Scene()
+    local ns = Load()
+    DropOffCharDB.skipped = { [1] = true, [99] = true }
+    ns.Plan.Build()
+    eq(DropOffCharDB.skipped[99], nil, "the quest that left the log")
+    eq(DropOffCharDB.skipped[1], true, "not the one still there")
+
+    DropOffCharDB.skipped[99] = true
+    world.collapsed = true
+    ns.Plan.Build()
+    eq(DropOffCharDB.skipped[99], true, "kept while a collapsed header hides quests")
+    eq(DropOffCharDB.skipped[1], true, "all of them")
+
+    NewWorld()
+    ns = Load()
+    DropOffCharDB.skipped = { [1] = true }
+    ns.Plan.Build()
+    eq(DropOffCharDB.skipped[1], true, "kept while the log is empty, as it is at login")
 end)
 
 test("the small window: a right-click on its row moves on to the next hand-in", function()
@@ -1909,7 +1940,8 @@ test("the small window: a right-click on its row moves on to the next hand-in", 
     ns.UI.Rows()[1]:Click("RightButton")
     eq(#ns.UI.Rows(), 1, "still one row")
     eq(ns.UI.Rows()[1].data.title, "Letter", "the next one")
-    check(HasLabel(ns, ns.L.SKIPPED_NOTE:format(1)), "and a line says one is set aside")
+    local line = ns.UI.Toggles()[1]
+    eq(line and line.label:GetText(), ns.L.SKIPPED_NOTE:format(1), "and a line says one is set aside")
 end)
 
 test("the snapshot records the hand-ins set aside", function()
@@ -2479,6 +2511,38 @@ test("the plan is kept as it was while on a flight path", function()
     eq(ns.Route.NextPlace(stale, "fly").node, 11, "in the air, a plan that still began with the walk points at the landing")
     eq(ns.Route.NextPlace(stale, nil).node, 17, "on the ground, at the flight master")
     eq(ns.Route.FirstLeg(stale, "ride"), nil, "no crossing in that plan")
+end)
+
+test("a hand-in set aside in mid-flight leaves the list at once", function()
+    TravelScene()
+    world.quests[2] = { id = 2, title = "Second Errand", complete = true, objectives = {} }
+    world.db.quests[2] = { objectives = {}, finishedBy = { { 10 } } }
+    local ns = Load()
+    ns.Toggle()
+    world.onTaxi = true
+    world.player.x, world.player.y = OnMap(1417, 0, -2000)
+    Advance(5)
+    local before = ns.state.plan
+    eq(before.current, 1, "flying to the first hand-in")
+
+    RowTitled(ns, "Second Errand"):Click("RightButton")
+    check(ns.state.plan == before, "still the plan made before take-off")
+    eq(Titles(before.ready), "King of the Foulweald", "the other hand-in is out of the list")
+    eq(Titles(before.skipped), "Second Errand", "and set aside")
+    check(RowTitled(ns, "Second Errand") == nil, "its row is gone at once")
+    eq(world.arrow.title, "Fly to Undercity", "the trip goes on")
+
+    FoldLine(ns, "skipped"):Click()
+    RowTitled(ns, "Second Errand"):Click("RightButton")
+    check(ns.state.plan == before, "put back: still no new plan")
+    eq(Titles(before.ready), "King of the Foulweald,Second Errand", "in the list again")
+    eq(#before.skipped, 0, "nothing set aside")
+
+    RowTitled(ns, "King of the Foulweald"):Click("RightButton")
+    check(ns.state.plan ~= before, "the hand-in of the trip set aside: the trip is over, a new plan")
+    eq(ns.state.plan.current, 2, "that heads for the other one")
+    eq(Titles(ns.state.plan.skipped), "King of the Foulweald", "the first is set aside")
+    check(not ChatHas("error"), "no error")
 end)
 
 test("on a zeppelin the plan made before boarding is kept", function()
