@@ -412,6 +412,8 @@ function ns.Skip(questID)
                 break
             end
         end
+        -- The note about the order follows what is left in the list.
+        plan.itemsFirst = ns.Plan.ItemsFirst(plan.ready, plan.free)
     end
     ns.Refresh()
 end

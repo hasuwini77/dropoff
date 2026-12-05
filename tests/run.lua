@@ -2636,6 +2636,34 @@ test("a hand-in set aside in mid-flight leaves the list at once", function()
     check(not ChatHas("error"), "no error")
 end)
 
+test("set aside in mid-flight, the note about the order follows the list", function()
+    TravelScene()
+    world.items[900] = { name = "Linen Cloth", class = 7 }
+    for _ = 1, 11 do Put(900, 20) end
+    world.quests[2] = { id = 2, title = "Second Errand", complete = true, objectives = {} }
+    world.db.quests[2] = { objectives = {}, finishedBy = { { 10 } } }
+    local ns = Load()
+    ns.Toggle()
+    world.onTaxi = true
+    world.player.x, world.player.y = OnMap(1417, 0, -2000)
+    Advance(5)
+    local before = ns.state.plan
+    eq(before.free, 4, "nearly full")
+    check(before.itemsFirst, "one hand-in holds an item, the other none: items first")
+    check(HasLabel(ns, ns.L.READY_ITEMS_FIRST), "and the window says so")
+
+    RowTitled(ns, "Second Errand"):Click("RightButton")
+    check(ns.state.plan == before, "still the plan made before take-off")
+    check(not before.itemsFirst, "one hand-in left: nothing is moved ahead")
+    check(not HasLabel(ns, ns.L.READY_ITEMS_FIRST), "the note is gone at once")
+
+    FoldLine(ns, "skipped"):Click()
+    RowTitled(ns, "Second Errand"):Click("RightButton")
+    check(ns.state.plan == before, "put back: still no new plan")
+    check(before.itemsFirst, "two kinds of hand-in again")
+    check(HasLabel(ns, ns.L.READY_ITEMS_FIRST), "the note is back")
+end)
+
 test("on a zeppelin the plan made before boarding is kept", function()
     -- On the Undercity platform of the Orgrimmar zeppelin.
     TravelScene()

@@ -91,6 +91,18 @@ end
 local itemsFirst = false
 local NEARLY_FULL = 4   -- when the saved threshold cannot be read
 
+-- Whether nearly full bags put the hand-ins holding items first. Only when
+-- that changes the order: some hand-ins hold items, some none.
+function Plan.ItemsFirst(ready, free)
+    local threshold = type(DropOffDB) == "table" and tonumber(DropOffDB.alertFree) or NEARLY_FULL
+    if free > threshold then return false end
+    local withItems = 0
+    for _, quest in ipairs(ready) do
+        if quest.slots > 0 then withItems = withItems + 1 end
+    end
+    return withItems > 0 and withItems < #ready
+end
+
 local function ByRoute(a, b)
     local aItems, bItems = a.slots > 0, b.slots > 0
     if itemsFirst and aItems ~= bItems then return aItems end
@@ -226,9 +238,7 @@ function Plan.Build()
             progress[#progress + 1] = quest
         end
     end
-    local threshold = type(DropOffDB) == "table" and tonumber(DropOffDB.alertFree) or NEARLY_FULL
-    -- Only when that changes the order: some hand-ins hold items, some none.
-    itemsFirst = free <= threshold and readyWithItems > 0 and readyWithItems < #ready
+    itemsFirst = Plan.ItemsFirst(ready, free)
     table.sort(ready, ByRoute)
     table.sort(progress, BySlots)
     -- A mark for a quest that left the log while the addon was off would set
