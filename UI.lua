@@ -18,8 +18,11 @@ local ICON_QUEST = "Interface\\Icons\\INV_Misc_Note_01"
 local ICON_UNKNOWN = "Interface\\Icons\\INV_Misc_QuestionMark"
 local ICON_MAP = "Interface\\Icons\\INV_Misc_Map_01"
 
--- How many rows each section may show before collapsing into "+N more".
+-- How many rows a section keeps once the player folds it with "Show less".
 local LIMIT = { ready = 8, readyNoItems = 4, progress = 4, orphans = 4 }
+-- A section folds only when that hides at least this many rows: a line
+-- saying "+2 more" would save one line of room.
+local FOLD_MIN = 3
 
 local GOLD = { 1, 0.82, 0 }
 local WHITE = { 1, 1, 1 }
@@ -44,8 +47,19 @@ local THUMB_FADE = 1.2                   -- seconds the thumb stays lit after a 
 
 local frame
 local rows, labels, toggles = {}, {}, {}
--- Sections the player opened with "+N more": shown whole.
-local expanded = {}
+
+-- Sections show whole until the player folds one. The choice is kept per
+-- character, in DropOffCharDB.folded[section].
+local function IsFolded(section)
+    local saved = type(DropOffCharDB) == "table" and DropOffCharDB.folded
+    return type(saved) == "table" and saved[section] == true
+end
+
+local function SetFolded(section, folded)
+    if type(DropOffCharDB) ~= "table" then return end
+    if type(DropOffCharDB.folded) ~= "table" then DropOffCharDB.folded = {} end
+    DropOffCharDB.folded[section] = folded and true or false
+end
 -- Lines scrolled past at the top, and what they were counted for.
 local offset, seenCurrent, seenCompact = 0, nil, nil
 
@@ -183,7 +197,7 @@ local function NewLabel()
     return label
 end
 
--- A "+N more" / "Show less" line: a label the player can click.
+-- A "Show less" / "+N more" line: a label the player can click.
 local function NewToggle()
     local button = CreateFrame("Button", nil, frame)
     button:SetSize(INNER, NOTE_HEIGHT)
@@ -192,7 +206,7 @@ local function NewToggle()
     button.label:SetJustifyH("LEFT")
     button:SetScript("OnClick", function(self)
         if not self.section then return end
-        expanded[self.section] = not expanded[self.section] or nil
+        SetFolded(self.section, not IsFolded(self.section))
         if ns.state.plan then UI.Render(ns.state.plan) end
     end)
     button:SetScript("OnEnter", function(self) Colour(self.label, GOLD) end)
@@ -349,15 +363,19 @@ function UI.Lines(plan, compact)
     local function note(text, colour)
         lines[#lines + 1] = { kind = "label", text = text, height = NOTE_HEIGHT, colour = colour }
     end
-    -- How many rows a section shows, and the line under it that opens or
-    -- closes the rest.
-    local function limitFor(section, limit) return expanded[section] and math.huge or limit end
-    local function more(section, total, limit)
-        if expanded[section] and total > limit then
-            lines[#lines + 1] = { kind = "toggle", section = section, text = L.LESS, height = NOTE_HEIGHT }
-        elseif total > limit then
-            lines[#lines + 1] = { kind = "toggle", section = section, text = L.MORE:format(total - limit), height = NOTE_HEIGHT }
-        end
+    -- How many of a section's rows are drawn: all of them, or its limit
+    -- once folded. Then the line under it that folds it or opens it again.
+    local function shownOf(section, total)
+        if total - LIMIT[section] < FOLD_MIN then return total end
+        return IsFolded(section) and LIMIT[section] or total
+    end
+    local function more(section, total)
+        if total - LIMIT[section] < FOLD_MIN then return end
+        local hidden = total - shownOf(section, total)
+        lines[#lines + 1] = {
+            kind = "toggle", section = section, height = NOTE_HEIGHT,
+            text = hidden > 0 and L.MORE:format(hidden) or L.LESS,
+        }
     end
 
     -- The trip to the current quest, one line per leg. A plain walk is one
@@ -452,19 +470,19 @@ function UI.Lines(plan, compact)
         if #list == 0 then return end
         -- The two counts add up to the summary's "N to turn in".
         header(title:format(#list))
-        for index = 1, math.min(#list, limitFor(section, LIMIT[section])) do
+        for index = 1, shownOf(section, #list) do
             local quest = list[index]
             readyRow(quest)
             if plan.current == quest.id then route(quest) end
         end
-        more(section, #list, LIMIT[section])
+        more(section, #list)
     end
     readySection(withItems, L.SECTION_READY, "ready")
     readySection(withoutItems, L.SECTION_READY_NOITEMS, "readyNoItems")
 
     if #plan.progress > 0 then
         header(L.SECTION_PROGRESS:format(#plan.progress))
-        for index = 1, math.min(#plan.progress, limitFor("progress", LIMIT.progress)) do
+        for index = 1, shownOf("progress", #plan.progress) do
             local quest = plan.progress[index]
             lines[#lines + 1] = {
                 kind = "row", height = ROW_HEIGHT, dim = true,
@@ -474,12 +492,12 @@ function UI.Lines(plan, compact)
                 items = quest.items,
             }
         end
-        more("progress", #plan.progress, LIMIT.progress)
+        more("progress", #plan.progress)
     end
 
     if #plan.orphans > 0 then
         header(L.SECTION_ORPHANS:format(#plan.orphans))
-        for index = 1, math.min(#plan.orphans, limitFor("orphans", LIMIT.orphans)) do
+        for index = 1, shownOf("orphans", #plan.orphans) do
             local item = plan.orphans[index]
             lines[#lines + 1] = {
                 kind = "row", height = ROW_HEIGHT, dim = true,
@@ -488,7 +506,7 @@ function UI.Lines(plan, compact)
                 right = "", badge = "x" .. item.count, badgeColour = GREY,
             }
         end
-        more("orphans", #plan.orphans, LIMIT.orphans)
+        more("orphans", #plan.orphans)
     end
 
     -- Footer: how the way is shown, or what is missing to show it.

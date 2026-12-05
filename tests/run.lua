@@ -1048,33 +1048,62 @@ test("a quest item is only called droppable when the database proves it", functi
     eq(subs["Odd Trinket"], ns.L.ORPHAN_LEFTOVER, "says to check first")
 end)
 
-test("+N more opens the rest of a section, and Show less closes it", function()
+-- The rows of the leftover section, and the fold line under it.
+local function OrphanRows(ns)
+    local count = 0
+    for _, line in ipairs(ns.UI.Lines(ns.state.plan)) do
+        if line.kind == "row" and line.title and line.title:find("Odd Trinket", 1, true) then count = count + 1 end
+    end
+    return count
+end
+
+local function FoldLine(ns, section)
+    for _, toggle in ipairs(ns.UI.Toggles()) do
+        if toggle.section == section then return toggle end
+    end
+end
+
+local function OddTrinkets(last)
     Scene()
-    for id = 620, 626 do
+    for id = 620, last do
         world.items[id] = { name = "Odd Trinket " .. id, class = 12 }
         Put(id, 1)
     end
+end
+
+test("a section shows whole; Show less folds it, +N more opens it again", function()
+    OddTrinkets(626)
     local ns = Load()
     ns.Toggle()
-    local function orphanRows()
-        local count = 0
-        for _, line in ipairs(ns.UI.Lines(ns.state.plan)) do
-            if line.kind == "row" and line.title and line.title:find("Odd Trinket", 1, true) then count = count + 1 end
-        end
-        return count
-    end
-    eq(orphanRows(), 4, "four shown at first")
-    local toggle
-    for _, t in ipairs(ns.UI.Toggles()) do if t.section == "orphans" then toggle = t end end
+    eq(OrphanRows(ns), 7, "all seven at first")
+    local toggle = FoldLine(ns, "orphans")
     check(toggle, "a clickable line under them")
-    eq(toggle.label:GetText(), ns.L.MORE:format(3), "it says how many are hidden")
+    eq(toggle.label:GetText(), ns.L.LESS, "it folds the section")
     toggle:Click()
-    eq(orphanRows(), 7, "all seven after the click")
-    toggle = nil
-    for _, t in ipairs(ns.UI.Toggles()) do if t.section == "orphans" then toggle = t end end
-    eq(toggle.label:GetText(), ns.L.LESS, "the line now closes them")
-    toggle:Click()
-    eq(orphanRows(), 4, "back to four")
+    eq(OrphanRows(ns), 4, "four once folded")
+    eq(FoldLine(ns, "orphans").label:GetText(), ns.L.MORE:format(3), "the line says how many are hidden")
+    eq(DropOffCharDB.folded.orphans, true, "the choice is saved for this character")
+    FoldLine(ns, "orphans"):Click()
+    eq(OrphanRows(ns), 7, "all seven again")
+    eq(DropOffCharDB.folded.orphans, false, "and that is saved too")
+end)
+
+test("a folded section stays folded after a reload", function()
+    OddTrinkets(626)
+    local ns = Load()
+    DropOffCharDB.folded = { orphans = true }
+    ns.Toggle()
+    eq(OrphanRows(ns), 4, "folded from the start")
+    eq(FoldLine(ns, "orphans").label:GetText(), ns.L.MORE:format(3), "with the line that opens it")
+end)
+
+test("a section is not folded to hide one or two rows", function()
+    OddTrinkets(625)
+    local ns = Load()
+    DropOffCharDB.folded = { orphans = true }
+    ns.Toggle()
+    eq(OrphanRows(ns), 6, "six rows, two over the limit: all shown")
+    check(not FoldLine(ns, "orphans"), "and no fold line")
 end)
 
 test("the pointer over a fold line lights it, without an error", function()
