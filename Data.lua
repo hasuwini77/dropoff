@@ -142,6 +142,15 @@ function Data.ItemQuests(itemID)
     return quests, reward
 end
 
+-- The name of a quest the log does not hold, when the database has it.
+function Data.QuestName(questID)
+    local db = Data.DB()
+    if not db then return nil end
+    local name = Try(db.Quest.name, questID)
+    if type(name) == "string" and name ~= "" then return name end
+    return nil
+end
+
 ---------------------------------------------------------------------------
 -- Items
 ---------------------------------------------------------------------------
@@ -380,7 +389,7 @@ function Data.DebugDump()
         for _, item in ipairs(list) do
             dump.leftovers[#dump.leftovers + 1] = {
                 id = item.id, name = item.name, status = item.status,
-                quests = item.quests, reward = item.reward or nil,
+                quests = item.quests, reward = item.reward or nil, pending = item.pending,
             }
         end
     end

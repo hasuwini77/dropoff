@@ -19,7 +19,7 @@ local ICON_UNKNOWN = "Interface\\Icons\\INV_Misc_QuestionMark"
 local ICON_MAP = "Interface\\Icons\\INV_Misc_Map_01"
 
 -- How many rows a section keeps once the player folds it with "Show less".
-local LIMIT = { ready = 8, readyNoItems = 4, progress = 4, orphans = 4 }
+local LIMIT = { ready = 8, readyNoItems = 4, progress = 4, orphans = 4, kept = 4 }
 -- A section folds only when that hides at least this many rows: a line
 -- saying "+2 more" would save one line of room.
 local FOLD_MIN = 3
@@ -107,6 +107,7 @@ local function ShowTooltip(row)
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     GameTooltip:AddLine(data.title, 1, 0.82, 0)
     if data.where then GameTooltip:AddLine(data.where, 1, 1, 1, true) end
+    if data.extra then GameTooltip:AddLine(data.extra, 1, 1, 1, true) end
     -- Every objective of the quest, whole: the finished ones in green.
     local headed = false
     for _, objective in ipairs(data.objectives or {}) do
@@ -564,6 +565,25 @@ function UI.Lines(plan, compact)
             }
         end
         more("orphans", #plan.orphans)
+    end
+
+    -- Quest items with no quest in the log that must not go: said, so the
+    -- player knows every quest item of the bags is accounted for.
+    local kept = plan.kept or {}
+    if #kept > 0 then
+        header(L.SECTION_KEPT:format(#kept))
+        for index = 1, shownOf("kept", #kept) do
+            local item = kept[index]
+            local sub = item.reward and L.KEPT_REWARD or L.KEPT_QUEST
+            lines[#lines + 1] = {
+                kind = "row", height = ROW_HEIGHT, dim = true,
+                icon = item.icon or ICON_UNKNOWN, title = item.name, titleColour = WHITE,
+                sub = sub, where = sub,
+                extra = item.pendingName and L.TIP_KEPT_QUEST:format(item.pendingName) or nil,
+                right = "", badge = "x" .. item.count, badgeColour = GREY,
+            }
+        end
+        more("kept", #kept)
     end
 
     -- Footer: how the way is shown, or what is missing to show it.

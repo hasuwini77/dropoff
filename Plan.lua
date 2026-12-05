@@ -218,7 +218,8 @@ function Plan.Build()
     -- 4. Leftovers: quest items no quest in the log wants. Only tell the
     --    player an item can go when the database proves it: every quest that
     --    uses it is handed in. An item for a quest not taken yet, or one a
-    --    quest gives as a reward (a membership card), is kept off the list.
+    --    quest gives as a reward (a membership card), goes to a list of its
+    --    own: the items to keep, each with the quest that still wants it.
     local leftovers, kept = {}, {}
     for _, item in ipairs(loose) do
         local quests, reward = Data.ItemQuests(item.id)
@@ -236,10 +237,21 @@ function Plan.Build()
             item.status = "keep"
         end
         item.quests, item.reward = quests, reward
-        if item.status ~= "keep" then leftovers[#leftovers + 1] = item else kept[#kept + 1] = item end
+        if item.status ~= "keep" then
+            leftovers[#leftovers + 1] = item
+        else
+            for _, questID in ipairs(quests or {}) do
+                if not Completed(questID) then
+                    item.pending, item.pendingName = questID, Data.QuestName(questID)
+                    break
+                end
+            end
+            kept[#kept + 1] = item
+        end
     end
     loose = leftovers
     table.sort(loose, BySlots)
+    table.sort(kept, BySlots)
 
     -- An item shared by two finished quests still frees its slots only once.
     local readySlots = 0

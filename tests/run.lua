@@ -634,6 +634,7 @@ local function InstallGlobals()
             RequireContract = function(required) return required == (world.contract or 4) end,
             Quest = {
                 Exists = function(id) return db.quests[id] ~= nil end,
+                name = not world.noQuestNames and reader("quests", "name") or nil,
                 objectives = reader("quests", "objectives"),
                 sourceItemId = reader("quests", "sourceItemId"),
                 requiredSourceItems = reader("quests", "requiredSourceItems"),
@@ -1046,6 +1047,76 @@ test("a quest item is only called droppable when the database proves it", functi
     end
     eq(subs["Warsong Report"], ns.L.ORPHAN_DONE, "says it can go")
     eq(subs["Odd Trinket"], ns.L.ORPHAN_LEFTOVER, "says to check first")
+    eq(subs["Engineers Membership Card"], ns.L.KEPT_REWARD, "the reward is shown as one to keep")
+    eq(subs["Sealed Orders"], ns.L.KEPT_QUEST, "and so is the item of a quest still to do")
+end)
+
+test("the quest items to keep have a section of their own, with the reason", function()
+    Scene()
+    world.items[610] = { name = "Engineers Membership Card", class = 12 }
+    world.items[611] = { name = "Sealed Orders", class = 12 }
+    world.items[612] = { name = "Old Sigil", class = 12 }
+    world.db.items[610] = { questRewards = { 500 } }
+    world.db.items[611] = { relatedQuests = { 502, 501 } }      -- 502 handed in, 501 still to do
+    world.db.items[612] = { relatedQuests = { 504 } }           -- a quest the database has no name for
+    world.db.quests[501] = { name = "Secret Mission", finishedBy = { { 10 } } }
+    world.completed[502] = true
+    Put(610, 1); Put(611, 3); Put(612, 1)
+    local ns = Load()
+    ns.Toggle()
+    local plan = ns.state.plan
+    eq(#plan.orphans, 0, "none of them is offered for the bin")
+    eq(#plan.kept, 3, "all three are kept")
+
+    local header, rows = false, {}
+    for _, line in ipairs(ns.UI.Lines(plan)) do
+        if line.kind == "label" and line.text == ns.L.SECTION_KEPT:format(3) then header = true end
+        if line.kind == "row" then rows[line.title] = line end
+    end
+    check(header, "a header with their count")
+    eq(rows["Engineers Membership Card"].sub, ns.L.KEPT_REWARD, "a reward says so")
+    eq(rows["Sealed Orders"].sub, ns.L.KEPT_QUEST, "an item for a quest still to do says so")
+    eq(rows["Sealed Orders"].badge, "x3", "with how many there are")
+    for _, row in pairs(rows) do
+        check(row.sub ~= ns.L.ORPHAN_DONE, row.title .. " is never said to be droppable")
+    end
+
+    local function TipHas(title, text)
+        local out = {}
+        function GameTooltip:AddLine(line) out[#out + 1] = line end
+        for _, row in ipairs(ns.UI.Rows()) do
+            if row.data.title == title then row.scripts.OnEnter(row) end
+        end
+        for _, line in ipairs(out) do
+            if line == text then return true end
+        end
+        return false
+    end
+    check(TipHas("Sealed Orders", ns.L.TIP_KEPT_QUEST:format("Secret Mission")), "the tooltip names the quest that wants it")
+    check(TipHas("Sealed Orders", ns.L.KEPT_QUEST), "and has the reason whole")
+    check(not TipHas("Old Sigil", ns.L.TIP_KEPT_QUEST:format("nil")), "no quest line without a name")
+
+    SlashCmdList.DROPOFF("debug")
+    local pending
+    for _, item in ipairs(DropOffDB.snapshot.leftovers) do
+        if item.id == 611 then pending = item.pending end
+    end
+    eq(pending, 501, "the snapshot records the quest that keeps it")
+end)
+
+test("a database that cannot name quests: the items to keep are still listed", function()
+    Scene()
+    world.noQuestNames = true
+    world.items[611] = { name = "Sealed Orders", class = 12 }
+    world.db.items[611] = { relatedQuests = { 501 } }
+    world.db.quests[501] = { name = "Secret Mission", finishedBy = { { 10 } } }
+    Put(611, 1)
+    local ns = Load()
+    ns.Toggle()
+    eq(#ns.state.plan.kept, 1, "kept")
+    eq(ns.state.plan.kept[1].pendingName, nil, "with no name")
+    check(HasLabel(ns, ns.L.SECTION_KEPT:format(1)), "and its section")
+    check(not ChatHas("error"), "no error")
 end)
 
 -- The rows of the leftover section, and the fold line under it.
