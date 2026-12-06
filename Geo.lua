@@ -121,6 +121,13 @@ local function DungeonEntrances(areaId)
     return nil
 end
 
+-- In a dungeon or a raid. A battleground is an instance too, and does not count.
+function Geo.InDungeon()
+    local inside, kind = Try(rawget(_G, "IsInInstance"))
+    if Secret(inside) or Secret(kind) then return false end
+    return inside == true and (kind == "party" or kind == "raid")
+end
+
 function Geo.MapName(mapId)
     local info = C_Map and Try(C_Map.GetMapInfo, mapId)
     return type(info) == "table" and info.name or nil

@@ -63,15 +63,21 @@ end
 
 -- A hand-in inside a dungeon, for the window to say so: the dungeon's name
 -- and, when the Dungeon Journal knows the place, the floor, whether the
--- player is on it (`here`: true, false, or nil when the player is not in
--- that dungeon) and the point on the floor's map. A hand-in with a place of
--- its own outside is left alone, whatever the journal says.
+-- player is on it (`here`: true, false, or nil when the game does not put
+-- the player on one of its floors) and the point on the floor's map. `near`
+-- is for the window: the player is in a dungeon, or the quest has no place
+-- for the arrow, so its row says where it is without being the current one.
+-- A hand-in with a place of its own outside is left alone, whatever the
+-- journal says.
 local function Inside(quest)
     local target = quest.target
     if target and not target.dungeon then return nil end
     local pin = Data.DungeonPin(quest.id)
     if not target and not pin then return nil end
-    local inside = { name = target and Geo.AreaName(target.dungeonArea) or nil }
+    local inside = {
+        name = target and Geo.AreaName(target.dungeonArea) or nil,
+        near = not target or Geo.InDungeon(),
+    }
     if pin then
         inside.floor, inside.floorCount = pin.floor, pin.floorCount
         inside.mapId, inside.x, inside.y = pin.mapId, pin.x, pin.y

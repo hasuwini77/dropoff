@@ -573,8 +573,9 @@ function UI.Lines(plan, compact)
                 route(quest)
                 inside(quest)
                 held(quest)
-            elseif quest.inside and quest.inside.here ~= nil then
-                -- Standing in its dungeon: said for each hand-in of the place.
+            elseif quest.inside and (quest.inside.here ~= nil or quest.inside.near) then
+                -- Standing in a dungeon, or a hand-in the arrow cannot lead
+                -- to: said under each row, current or not.
                 inside(quest)
             end
         end

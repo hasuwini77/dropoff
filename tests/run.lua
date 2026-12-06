@@ -343,7 +343,9 @@ local function InstallGlobals()
     GetSubZoneText = function() return world.subzone or "" end
     -- The Dungeon Journal addon's table, when a test installs one.
     ForeverDungeonJournal_NS = world.journal
-    IsInInstance = function() return world.inInstance or false, world.inInstance and "party" or "none" end
+    IsInInstance = function()
+        return world.inInstance or false, world.inInstance and (world.instanceKind or "party") or "none"
+    end
     C_EncodingUtil = Inflate and { DecodeBase64 = DecodeBase64, DecompressString = Inflate } or nil
     C_AddOns = {
         GetAddOnInfo = function(name)
@@ -1131,6 +1133,30 @@ test("a quest with no place at all takes the journal's", function()
     eq(pelts.target, nil, "the database has no place")
     eq(pelts.inside.floor, 2, "the journal has the floor")
     eq(pelts.inside.name, nil, "the dungeon's name is not known")
+    check(ns.state.plan.current ~= 1, "the arrow cannot point at it")
+    check(HasLabel(ns, "  Floor: Lower Maze"), "so its row says where it is without being the current one")
+end)
+
+test("in a dungeon whose floor the game does not give, each hand-in of a dungeon says where it is", function()
+    DungeonScene()
+    Journal()
+    local ns = Load()
+    ns.Toggle()
+    check(ns.state.plan.current ~= 1, "Pelts is not the current hand-in")
+    check(not HasLabel(ns, "  Floor: Lower Maze"), "outside, only the current hand-in has its notes")
+
+    world.inInstance = true
+    Advance(2)
+    eq(Pelts(ns.state.plan).inside.here, nil, "the game puts the player on no floor")
+    check(HasLabel(ns, "  Inside the dungeon: Sand Maze"), "the dungeon, under a row that is not the current one")
+    check(HasLabel(ns, "  Floor: Lower Maze"), "the floor, without a word on the player's")
+    check(HasLabel(ns, "  Enemies around: come with a group"), "the warning")
+
+    -- A battleground is an instance too.
+    world.instanceKind = "pvp"
+    Advance(2)
+    check(not HasLabel(ns, "  Floor: Lower Maze"), "not said in a battleground")
+    check(not ChatHas("error"), "no error")
 end)
 
 test("French: the hand-in inside a dungeon", function()
