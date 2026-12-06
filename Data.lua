@@ -350,6 +350,100 @@ end
 ---------------------------------------------------------------------------
 -- Debug snapshot: everything needed to diagnose a wrong list from disk
 ---------------------------------------------------------------------------
+-- Dungeon Journal (optional): where a hand-in stands inside a dungeon
+---------------------------------------------------------------------------
+
+-- QuestieDB knows no place inside a dungeon. The Dungeon Journal addon
+-- does: for each dungeon, pins on a floor's map, each with the quests handed
+-- in there. Its table is read in game when the addon is installed; nothing
+-- of it is copied here. It is not a public API: every read is checked, and
+-- anything unexpected means "no pin".
+local JOURNAL = "ForeverDungeonJournal"
+local journalPins, journalRead   -- [questID] = pin, and the table they came from
+
+local function List(value)
+    return type(value) == "table" and value or {}
+end
+
+local function EndsHere(quest)
+    for _, act in ipairs(List(quest.acts)) do
+        if act == "end" then return true end
+    end
+    return false
+end
+
+local function JournalPins()
+    local journal = rawget(_G, JOURNAL .. "_NS")
+    if type(journal) ~= "table" or type(journal.MAP_QUEST_PINS) ~= "table" then return nil end
+    if journalPins and journalRead == journal.MAP_QUEST_PINS then return journalPins end
+
+    local pins, count = {}, 0
+    local maps = List(journal.DUNGEON_MAPS)
+    for dungeon, list in pairs(journal.MAP_QUEST_PINS) do
+        -- The game's map of each floor, when the journal draws the game's own.
+        local floors, floorCount = {}, 0
+        for index, floor in ipairs(List(List(maps[dungeon]).floors)) do
+            floorCount = index
+            if type(floor) == "table" and type(floor.uiMapID) == "number" then floors[index] = floor.uiMapID end
+        end
+        for _, pin in ipairs(List(list)) do
+            for _, spot in ipairs(List(List(pin).spots)) do
+                for _, quest in ipairs(List(List(spot).quests)) do
+                    if type(quest) == "table" and type(quest.id) == "number" and not pins[quest.id]
+                        and EndsHere(quest) then
+                        local floor = type(pin.floor) == "number" and pin.floor or 1
+                        pins[quest.id] = {
+                            floor = floor, floorCount = floorCount, floors = floors, mapId = floors[floor],
+                            x = type(pin.x) == "number" and pin.x or nil,
+                            y = type(pin.y) == "number" and pin.y or nil,
+                        }
+                        count = count + 1
+                    end
+                end
+            end
+        end
+    end
+    -- The same quest under two ids: the pin of one serves the other.
+    for id, twin in pairs(List(journal.QUEST_TWINS)) do
+        if type(id) == "number" and type(twin) == "number" then
+            pins[id] = pins[id] or pins[twin]
+            pins[twin] = pins[twin] or pins[id]
+        end
+    end
+    journalPins, journalRead = pins, journal.MAP_QUEST_PINS
+    ns.Log("dungeon journal: %d hand-ins placed", count)
+    return pins
+end
+
+-- Where a quest is handed in inside a dungeon, as the Dungeon Journal has
+-- it: { floor, floorCount, floors = { [n] = mapId }, mapId, x, y }, the map
+-- and the point (0..1) only when the journal uses the game's map of that
+-- floor. nil without the journal or when it has no hand-in for the quest.
+function Data.DungeonPin(questID)
+    local ok, pins = pcall(JournalPins)
+    if not ok then
+        ns.Log("dungeon journal not readable: %s", tostring(pins))
+        return nil
+    end
+    return type(pins) == "table" and pins[questID] or nil
+end
+
+-- For the snapshot: is the journal there, which version, how many hand-ins.
+function Data.JournalState()
+    local ok, pins = pcall(JournalPins)
+    local count = 0
+    if ok and type(pins) == "table" then
+        for _ in pairs(pins) do count = count + 1 end
+    end
+    return {
+        found = type(rawget(_G, JOURNAL .. "_NS")) == "table",
+        version = C_AddOns and Try(C_AddOns.GetAddOnMetadata, JOURNAL, "Version") or nil,
+        pins = count,
+        error = not ok and tostring(pins) or nil,
+    }
+end
+
+---------------------------------------------------------------------------
 
 local function Has(tbl, key)
     return type(tbl) == "table" and type(tbl[key]) == "function"
@@ -381,6 +475,13 @@ function Data.DebugDump()
         quests = {},
         bagItems = {},
     }
+    -- What the game says inside a dungeon, and what the journal gave.
+    dump.dungeon = {
+        inInstance = { Try(rawget(_G, "IsInInstance")) },
+        map = ns.Geo.PlayerMap(),
+        journal = Data.JournalState(),
+    }
+    dump.dungeon.mapName = dump.dungeon.map and ns.Geo.MapName(dump.dungeon.map) or nil
 
     local plan = ns.Plan.Build()
     dump.free = plan.free
@@ -407,6 +508,7 @@ function Data.DebugDump()
             dbHasTrigger = info and info.hasTrigger or nil,
             finishers = info and info.finishers or nil,
             nativeWaypoint = { Data.NativeWaypoint(quest.id) },
+            inside = quest.inside,
             -- What the client itself says, to check the "ready" rule against.
             readyForTurnIn = C_QuestLog and Try(C_QuestLog.ReadyForTurnIn, quest.id),
             items = {},
@@ -418,7 +520,8 @@ function Data.DebugDump()
             local t = quest.target
             entry.target = {
                 name = t.name, mapId = t.mapId, x = t.x, y = t.y, dist = t.dist, zone = t.zone,
-                areaId = t.areaId, dungeon = t.dungeon, friendly = t.friendly, native = t.native,
+                areaId = t.areaId, dungeon = t.dungeon, dungeonArea = t.dungeonArea,
+                friendly = t.friendly, native = t.native,
                 corrected = t.corrected,
                 eta = t.eta, legs = t.legs,
             }
