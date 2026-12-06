@@ -623,7 +623,11 @@ local function InstallGlobals()
     if world.questie then
         local zoneDB = {}
         function zoneDB:GetUiMapIdByAreaId(areaId) return AREA_TO_MAP[areaId] end
-        function zoneDB:GetDungeonLocation(areaId) return world.dungeons[areaId] end
+        -- A part of a dungeon (a wing, a floor) has the entrances of its dungeon.
+        local function part(areaId) return (world.dungeonParts or {})[areaId] end
+        function zoneDB:GetDungeonLocation(areaId) return world.dungeons[areaId] or world.dungeons[part(areaId)] end
+        function zoneDB:GetParentZoneId(areaId) return part(areaId) or (world.parentZones or {})[areaId] end
+        function zoneDB.IsDungeonZone(areaId) return world.dungeons[areaId] ~= nil or part(areaId) ~= nil end
         QuestieLoader = { ImportModule = function(_, name) return name == "ZoneDB" and zoneDB or {} end }
     end
 
@@ -1157,6 +1161,28 @@ test("in a dungeon whose floor the game does not give, each hand-in of a dungeon
     Advance(2)
     check(not HasLabel(ns, "  Floor: Lower Maze"), "not said in a battleground")
     check(not ChatHas("error"), "no error")
+end)
+
+test("a hand-in filed under a part of a dungeon takes the dungeon's name", function()
+    DungeonScene()
+    world.db.objects[70].spawns = { [210] = { { -1, -1 } } }
+    world.dungeonParts = { [210] = 209 }
+    world.areaNames[210] = "The Vault"
+    local ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    local pelts = Pelts(ns.state.plan)
+    eq(pelts.target.dungeonArea, 210, "the area the database files it under")
+    eq(pelts.inside.name, "Sand Maze", "named after the dungeon, not after its part")
+    check(HasLabel(ns, "  Inside the dungeon: Sand Maze"), "in the window")
+
+    -- A dungeon inside an ordinary zone keeps its own name.
+    DungeonScene()
+    world.parentZones = { [209] = 17 }
+    ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    eq(Pelts(ns.state.plan).inside.name, "Sand Maze", "the zone around a dungeon is not its name")
 end)
 
 test("French: the hand-in inside a dungeon", function()

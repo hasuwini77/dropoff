@@ -121,6 +121,18 @@ local function DungeonEntrances(areaId)
     return nil
 end
 
+-- The dungeon an area belongs to. Questie files some hand-ins under a part
+-- of a dungeon (a wing, a floor), whose name is not the dungeon's; an area
+-- that is no such part comes back as it is.
+function Geo.DungeonArea(areaId)
+    local zones = ZoneDB()
+    if type(areaId) ~= "number" or not zones then return areaId end
+    if type(zones.GetParentZoneId) ~= "function" or type(zones.IsDungeonZone) ~= "function" then return areaId end
+    local parent = Try(zones.GetParentZoneId, zones, areaId)
+    if type(parent) ~= "number" then return areaId end
+    return Try(zones.IsDungeonZone, parent) == true and parent or areaId
+end
+
 -- In a dungeon or a raid. A battleground is an instance too, and does not count.
 function Geo.InDungeon()
     local inside, kind = Try(rawget(_G, "IsInInstance"))

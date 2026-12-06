@@ -75,7 +75,7 @@ local function Inside(quest)
     local pin = Data.DungeonPin(quest.id)
     if not target and not pin then return nil end
     local inside = {
-        name = target and Geo.AreaName(target.dungeonArea) or nil,
+        name = target and Geo.AreaName(Geo.DungeonArea(target.dungeonArea)) or nil,
         near = not target or Geo.InDungeon(),
     }
     if pin then
