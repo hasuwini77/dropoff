@@ -348,8 +348,6 @@ function Data.NativeWaypoint(questID)
 end
 
 ---------------------------------------------------------------------------
--- Debug snapshot: everything needed to diagnose a wrong list from disk
----------------------------------------------------------------------------
 -- Dungeon Journal (optional): where a hand-in stands inside a dungeon
 ---------------------------------------------------------------------------
 
@@ -360,6 +358,7 @@ end
 -- anything unexpected means "no pin".
 local JOURNAL = "ForeverDungeonJournal"
 local journalPins, journalRead   -- [questID] = pin, and the table they came from
+local journalError               -- why the journal's table could not be read, for the snapshot
 
 local function List(value)
     return type(value) == "table" and value or {}
@@ -372,11 +371,7 @@ local function EndsHere(quest)
     return false
 end
 
-local function JournalPins()
-    local journal = rawget(_G, JOURNAL .. "_NS")
-    if type(journal) ~= "table" or type(journal.MAP_QUEST_PINS) ~= "table" then return nil end
-    if journalPins and journalRead == journal.MAP_QUEST_PINS then return journalPins end
-
+local function ReadPins(journal)
     local pins, count = {}, 0
     local maps = List(journal.DUNGEON_MAPS)
     for dungeon, list in pairs(journal.MAP_QUEST_PINS) do
@@ -410,8 +405,22 @@ local function JournalPins()
             pins[twin] = pins[twin] or pins[id]
         end
     end
-    journalPins, journalRead = pins, journal.MAP_QUEST_PINS
     ns.Log("dungeon journal: %d hand-ins placed", count)
+    return pins
+end
+
+-- Read once for a given table of the journal. One that cannot be read
+-- gives no pin, and is not read again at every plan.
+local function JournalPins()
+    local journal = rawget(_G, JOURNAL .. "_NS")
+    if type(journal) ~= "table" or type(journal.MAP_QUEST_PINS) ~= "table" then return nil end
+    if journalPins and journalRead == journal.MAP_QUEST_PINS then return journalPins end
+    local ok, pins = pcall(ReadPins, journal)
+    if not ok then
+        ns.Log("dungeon journal not readable: %s", tostring(pins))
+        journalError, pins = tostring(pins), {}
+    end
+    journalPins, journalRead = pins, journal.MAP_QUEST_PINS
     return pins
 end
 
@@ -420,29 +429,24 @@ end
 -- and the point (0..1) only when the journal uses the game's map of that
 -- floor. nil without the journal or when it has no hand-in for the quest.
 function Data.DungeonPin(questID)
-    local ok, pins = pcall(JournalPins)
-    if not ok then
-        ns.Log("dungeon journal not readable: %s", tostring(pins))
-        return nil
-    end
-    return type(pins) == "table" and pins[questID] or nil
+    local pins = JournalPins()
+    return pins and pins[questID] or nil
 end
 
 -- For the snapshot: is the journal there, which version, how many hand-ins.
 function Data.JournalState()
-    local ok, pins = pcall(JournalPins)
     local count = 0
-    if ok and type(pins) == "table" then
-        for _ in pairs(pins) do count = count + 1 end
-    end
+    for _ in pairs(JournalPins() or {}) do count = count + 1 end
     return {
         found = type(rawget(_G, JOURNAL .. "_NS")) == "table",
         version = C_AddOns and Try(C_AddOns.GetAddOnMetadata, JOURNAL, "Version") or nil,
         pins = count,
-        error = not ok and tostring(pins) or nil,
+        error = journalError,
     }
 end
 
+---------------------------------------------------------------------------
+-- Debug snapshot: everything needed to diagnose a wrong list from disk
 ---------------------------------------------------------------------------
 
 local function Has(tbl, key)
