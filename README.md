@@ -72,7 +72,7 @@ tools/vendor-router.sh --check <Shortest Path Forever checkout>   # Router/ and 
 tools/build_travel_data.py <OpenMap folder>   # regenerate TravelData.lua
 ```
 
-DropOff reads Questie's data through the public `LibQuestieDB` API at run time. `Router/` and the `DropOff_Paths_*` folders are Shortest Path Forever's files, taken by `tools/vendor-router.sh` and never edited by hand; `Walk.lua` is the only file that calls the router. Pushing a `v*` tag builds the zip with the BigWigs packager.
+DropOff reads Questie's data through the public `LibQuestieDB` API at run time. For a hand-in inside a dungeon it also reads, when the Dungeon Journal addon is installed, that addon's table of quest pins (`ForeverDungeonJournal_NS.MAP_QUEST_PINS`, not a public API: `Data.DungeonPin` checks every field and gives nothing when the shape changed); no data of the journal is in this repository, and the tests use made-up pins. `Router/` and the `DropOff_Paths_*` folders are Shortest Path Forever's files, taken by `tools/vendor-router.sh` and never edited by hand; `Walk.lua` is the only file that calls the router. Pushing a `v*` tag builds the zip with the BigWigs packager.
 
 ## License
 
