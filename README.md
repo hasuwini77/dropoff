@@ -26,6 +26,7 @@ Built for **WoW Forever** (interface 16001). English and French.
 | [Questie](https://www.curseforge.com/wow/addons/questie) | Where each quest is handed in. Without it you still get the list and the slot counts, but no directions. |
 | [TomTom](https://www.curseforge.com/wow/addons/tomtom) (optional) | The arrow. Without it DropOff places the game's own map pin. |
 | [OpenMap](https://github.com/openmap-world/openmap) (optional) | Nothing. If you use it, the map button moves its view onto the hand-in. |
+| [Dungeon Journal](https://www.curseforge.com/wow/addons/dungeonjournal) (optional) | The floor of a hand-in inside a dungeon. Without it DropOff still says the hand-in is inside the dungeon. |
 
 DropOff comes as four folders: `DropOff`, and one folder of walking maps per continent (`DropOff_Paths_EasternKingdoms`, `DropOff_Paths_Kalimdor`, `DropOff_Paths_Zephras`, about 23 MB together). The maps show in the addon list as addons of their own. Leave them enabled: the game reads one only when a trip has a walk on that continent.
 
@@ -72,7 +73,7 @@ tools/vendor-router.sh --check <Shortest Path Forever checkout>   # Router/ and 
 tools/build_travel_data.py <OpenMap folder>   # regenerate TravelData.lua
 ```
 
-DropOff reads Questie's data through the public `LibQuestieDB` API at run time. `Router/` and the `DropOff_Paths_*` folders are Shortest Path Forever's files, taken by `tools/vendor-router.sh` and never edited by hand; `Walk.lua` is the only file that calls the router. Pushing a `v*` tag builds the zip with the BigWigs packager.
+DropOff reads Questie's data through the public `LibQuestieDB` API at run time. For a hand-in inside a dungeon it also reads, when the Dungeon Journal addon is installed, that addon's table of quest pins (`ForeverDungeonJournal_NS.MAP_QUEST_PINS`, not a public API: `Data.DungeonPin` checks every field and gives nothing when the shape changed); no data of the journal is in this repository, and the tests use made-up pins. `Router/` and the `DropOff_Paths_*` folders are Shortest Path Forever's files, taken by `tools/vendor-router.sh` and never edited by hand; `Walk.lua` is the only file that calls the router. Pushing a `v*` tag builds the zip with the BigWigs packager.
 
 ## License
 

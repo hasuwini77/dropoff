@@ -121,9 +121,43 @@ local function DungeonEntrances(areaId)
     return nil
 end
 
+-- The dungeon an area belongs to. Questie files some hand-ins under a part
+-- of a dungeon (a wing, a floor), whose name is not the dungeon's; an area
+-- that is no such part comes back as it is.
+function Geo.DungeonArea(areaId)
+    local zones = ZoneDB()
+    if type(areaId) ~= "number" or not zones then return areaId end
+    if type(zones.GetParentZoneId) ~= "function" or type(zones.IsDungeonZone) ~= "function" then return areaId end
+    local parent = Try(zones.GetParentZoneId, zones, areaId)
+    if type(parent) ~= "number" then return areaId end
+    return Try(zones.IsDungeonZone, parent) == true and parent or areaId
+end
+
+-- In a dungeon or a raid. A battleground is an instance too, and does not count.
+function Geo.InDungeon()
+    local inside, kind = Try(rawget(_G, "IsInInstance"))
+    if Secret(inside) or Secret(kind) then return false end
+    return inside == true and (kind == "party" or kind == "raid")
+end
+
 function Geo.MapName(mapId)
     local info = C_Map and Try(C_Map.GetMapInfo, mapId)
     return type(info) == "table" and info.name or nil
+end
+
+-- The name of an area (a dungeon, for one) in the language of the game.
+function Geo.AreaName(areaId)
+    if type(areaId) ~= "number" then return nil end
+    local name = C_Map and Try(C_Map.GetAreaInfo, areaId)
+    return type(name) == "string" and name ~= "" and name or nil
+end
+
+-- The map the game puts the player on: inside a dungeon, the map of the
+-- floor. The player has no position there, but this is still answered.
+function Geo.PlayerMap()
+    local mapId = C_Map and Try(C_Map.GetBestMapForUnit, "player")
+    if mapId == nil or Secret(mapId) or type(mapId) ~= "number" then return nil end
+    return mapId
 end
 
 ---------------------------------------------------------------------------
@@ -326,10 +360,12 @@ end
 
 -- spawns: { [areaId] = { { x, y }, ... } } with percentages 0..100, or -1/-1
 -- for "inside this dungeon". Returns the closest reachable point as
--- { mapId, x, y, dist, far, dungeon, areaId } (x, y in 0..1), or nil.
+-- { mapId, x, y, dist, far, dungeon, areaId } (x, y in 0..1), or nil. For a
+-- place inside a dungeon the point is an entrance, `dungeon` is true and
+-- `dungeonArea` is the area of the dungeon itself.
 function Geo.NearestSpawn(spawns)
     local best
-    local function consider(areaId, sx, sy, dungeon)
+    local function consider(areaId, sx, sy, dungeonArea)
         if not (Valid(sx) and Valid(sy)) then return end
         local mapId = Geo.MapForArea(areaId)
         if not mapId then return end
@@ -340,7 +376,7 @@ function Geo.NearestSpawn(spawns)
             or (not dist and not best.dist and best.far and not far)
         if closer then
             best = { mapId = mapId, x = x, y = y, dist = dist, far = far or false,
-                     dungeon = dungeon or false, areaId = areaId }
+                     dungeon = dungeonArea ~= nil, dungeonArea = dungeonArea, areaId = areaId }
         end
     end
 
@@ -351,11 +387,11 @@ function Geo.NearestSpawn(spawns)
                     if point[1] == -1 or point[2] == -1 then
                         for _, entrance in pairs(DungeonEntrances(areaId) or {}) do
                             if type(entrance) == "table" then
-                                consider(entrance[1], entrance[2], entrance[3], true)
+                                consider(entrance[1], entrance[2], entrance[3], areaId)
                             end
                         end
                     else
-                        consider(areaId, point[1], point[2], false)
+                        consider(areaId, point[1], point[2])
                     end
                 end
             end

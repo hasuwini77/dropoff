@@ -27,6 +27,19 @@ L.DIST_YARDS = "%d yd"
 L.DIST_FAR = "far"
 L.UNKNOWN_PLACE = "Location unknown"
 L.DUNGEON = "dungeon entrance"
+L.INSIDE = "Inside the dungeon"
+L.INSIDE_NAMED = "Inside the dungeon: %s"
+L.INSIDE_FLOOR = "Floor: %s"
+L.INSIDE_FLOOR_NUMBER = "Floor %d of %d"
+L.INSIDE_HERE = "%s (you are on it)"
+L.INSIDE_NOT_HERE = "%s (you are not on it)"
+L.INSIDE_SPOT = "On the floor's map: %s"
+L.INSIDE_ENEMIES = "Enemies around: come with a group"
+L.SPOT = {
+    nw = "in the north-west", n = "in the north", ne = "in the north-east",
+    w = "in the west", c = "in the centre", e = "in the east",
+    sw = "in the south-west", s = "in the south", se = "in the south-east",
+}
 L.NPC_AT = "%s · %s"
 L.PROGRESS = "%d/%d objectives"
 L.ORPHAN_STARTS = "Starts a quest: use it"
@@ -155,6 +168,19 @@ if GetLocale and GetLocale() == "frFR" then
     L.DIST_FAR = "loin"
     L.UNKNOWN_PLACE = "Lieu inconnu"
     L.DUNGEON = "entrée du donjon"
+    L.INSIDE = "Dans le donjon"
+    L.INSIDE_NAMED = "Dans le donjon : %s"
+    L.INSIDE_FLOOR = "Étage : %s"
+    L.INSIDE_FLOOR_NUMBER = "Étage %d sur %d"
+    L.INSIDE_HERE = "%s (tu y es)"
+    L.INSIDE_NOT_HERE = "%s (tu n'y es pas)"
+    L.INSIDE_SPOT = "Sur la carte de l'étage : %s"
+    L.INSIDE_ENEMIES = "Ennemis autour : viens en groupe"
+    L.SPOT = {
+        nw = "au nord-ouest", n = "au nord", ne = "au nord-est",
+        w = "à l'ouest", c = "au centre", e = "à l'est",
+        sw = "au sud-ouest", s = "au sud", se = "au sud-est",
+    }
     L.PROGRESS = "%d/%d objectifs"
     L.ORPHAN_STARTS = "Lance une quête : utilise-le"
     L.ORPHAN_DONE = "Ses quêtes sont rendues : tu peux le jeter"

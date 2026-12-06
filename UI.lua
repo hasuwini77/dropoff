@@ -30,6 +30,7 @@ local GREY = { 0.6, 0.6, 0.6 }
 local GREEN = { 0.35, 0.9, 0.45 }
 local SOFT = { 0.82, 0.82, 0.82 }
 local DISABLED = { 0.5, 0.5, 0.5 }
+local WARN = { 1, 0.55, 0.2 }
 local MAX_STEPS = 8                      -- route steps listed under the current quest
 local TOP_FULL, TOP_COMPACT = 36, 20     -- from the title down to the first line
 local SHRINK = "Interface\\Buttons\\UI-MinusButton-"    -- the size button: minus shrinks,
@@ -458,6 +459,33 @@ function UI.Lines(plan, compact)
         if lift then note("  " .. L.WALK_LIFT) end
     end
 
+    -- A hand-in inside a dungeon: the dungeon, the floor and whether the
+    -- player is on it, where on the floor's map (a third of the map: one
+    -- pin of the journal serves the NPCs around it), and what waits there.
+    local function inside(quest)
+        local place = quest.inside
+        if not place then return end
+        note("  " .. (place.name and L.INSIDE_NAMED:format(place.name) or L.INSIDE), WHITE)
+        local floor = place.floorName
+        if not floor and (place.floorCount or 0) > 1 and place.floor <= place.floorCount then
+            floor = L.INSIDE_FLOOR_NUMBER:format(place.floor, place.floorCount)
+        elseif floor then
+            floor = L.INSIDE_FLOOR:format(floor)
+        end
+        if floor then
+            if place.here == true then floor = L.INSIDE_HERE:format(floor) end
+            if place.here == false then floor = L.INSIDE_NOT_HERE:format(floor) end
+            note("  " .. floor, place.here == false and WARN or SOFT)
+        end
+        if place.mapId and place.x and place.y then
+            local across = place.x < 1 / 3 and "w" or place.x > 2 / 3 and "e" or ""
+            local down = place.y < 1 / 3 and "n" or place.y > 2 / 3 and "s" or ""
+            local spot = L.SPOT[down .. across] or L.SPOT.c
+            note("  " .. L.INSIDE_SPOT:format(spot), SOFT)
+        end
+        note("  " .. L.INSIDE_ENEMIES, WARN)
+    end
+
     -- The quest items of a quest, one line each, under its row.
     local function held(quest)
         for _, item in ipairs(quest.items) do
@@ -521,6 +549,7 @@ function UI.Lines(plan, compact)
                 end
             end
         end
+        inside(shown)
         if not plan.hasDB then note(L.NEED_QUESTIE) end
         if #plan.ready > 1 then note(L.OTHERS:format(#plan.ready - 1)) end
         aside()
@@ -542,7 +571,12 @@ function UI.Lines(plan, compact)
             -- it takes out of the bags.
             if plan.current == quest.id then
                 route(quest)
+                inside(quest)
                 held(quest)
+            elseif quest.inside and (quest.inside.here ~= nil or quest.inside.near) then
+                -- Standing in a dungeon, or a hand-in the arrow cannot lead
+                -- to: said under each row, current or not.
+                inside(quest)
             end
         end
         more("ready", #plan.ready)

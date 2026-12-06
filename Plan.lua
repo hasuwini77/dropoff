@@ -61,6 +61,35 @@ local function BestFinisher(info, only)
     return best
 end
 
+-- A hand-in inside a dungeon, for the window to say so: the dungeon's name
+-- and, when the Dungeon Journal knows the place, the floor, whether the
+-- player is on it (`here`: true, false, or nil when the game does not put
+-- the player on one of its floors) and the point on the floor's map. `near`
+-- is for the window: the player is in a dungeon, or the quest has no place
+-- for the arrow, so its row says where it is without being the current one.
+-- A hand-in with a place of its own outside is left alone, whatever the
+-- journal says.
+local function Inside(quest)
+    local target = quest.target
+    if target and not target.dungeon then return nil end
+    local pin = Data.DungeonPin(quest.id)
+    if not target and not pin then return nil end
+    local inside = {
+        name = target and Geo.AreaName(Geo.DungeonArea(target.dungeonArea)) or nil,
+        near = not target or Geo.InDungeon(),
+    }
+    if pin then
+        inside.floor, inside.floorCount = pin.floor, pin.floorCount
+        inside.mapId, inside.x, inside.y = pin.mapId, pin.x, pin.y
+        inside.floorName = pin.mapId and Geo.MapName(pin.mapId) or nil
+        local map = pin.mapId and Geo.PlayerMap()
+        for _, floorMap in pairs(map and pin.floors or {}) do
+            if floorMap == map then inside.here = map == pin.mapId end
+        end
+    end
+    return inside
+end
+
 local function ResolveTarget(quest)
     local info = Data.Static(quest.id)
     local best
@@ -231,6 +260,7 @@ function Plan.Build()
             skipped[#skipped + 1] = quest
         elseif quest.ready then
             quest.target = ResolveTarget(quest)
+            quest.inside = Inside(quest)
             ready[#ready + 1] = quest
             if quest.slots > 0 then readyWithItems = readyWithItems + 1 end
             for _, item in ipairs(quest.items) do readyItems[item.id] = item.slots end

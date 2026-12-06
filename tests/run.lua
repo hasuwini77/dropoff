@@ -341,6 +341,11 @@ local function InstallGlobals()
     DropOffPathData = nil
     geterrorhandler = function() return function(err) world.errors[#world.errors + 1] = tostring(err) end end
     GetSubZoneText = function() return world.subzone or "" end
+    -- The Dungeon Journal addon's table, when a test installs one.
+    ForeverDungeonJournal_NS = world.journal
+    IsInInstance = function()
+        return world.inInstance or false, world.inInstance and (world.instanceKind or "party") or "none"
+    end
     C_EncodingUtil = Inflate and { DecodeBase64 = DecodeBase64, DecompressString = Inflate } or nil
     C_AddOns = {
         GetAddOnInfo = function(name)
@@ -519,6 +524,9 @@ local function InstallGlobals()
         GetBestMapForUnit = function() return world.player.map end,
         GetMapInfo = function(mapId)
             local map = MAPS[mapId]
+            -- A dungeon's floor: a map with a name and nothing else.
+            local floor = world.mapNames and world.mapNames[mapId]
+            if floor then return { name = floor, mapID = mapId, parentMapID = 0, mapType = 4 } end
             return map and { name = map.name, mapID = mapId, parentMapID = 0, mapType = 3 } or nil
         end,
         GetMapChildrenInfo = function()
@@ -528,6 +536,7 @@ local function InstallGlobals()
         end,
         GetAreaInfo = function(areaId)
             world.areaLookups = (world.areaLookups or 0) + 1
+            if world.areaNames and world.areaNames[areaId] then return world.areaNames[areaId] end
             local mapId = AREA_TO_MAP[areaId]
             return mapId and MAPS[mapId].name or nil
         end,
@@ -614,7 +623,11 @@ local function InstallGlobals()
     if world.questie then
         local zoneDB = {}
         function zoneDB:GetUiMapIdByAreaId(areaId) return AREA_TO_MAP[areaId] end
-        function zoneDB:GetDungeonLocation(areaId) return world.dungeons[areaId] end
+        -- A part of a dungeon (a wing, a floor) has the entrances of its dungeon.
+        local function part(areaId) return (world.dungeonParts or {})[areaId] end
+        function zoneDB:GetDungeonLocation(areaId) return world.dungeons[areaId] or world.dungeons[part(areaId)] end
+        function zoneDB:GetParentZoneId(areaId) return part(areaId) or (world.parentZones or {})[areaId] end
+        function zoneDB.IsDungeonZone(areaId) return world.dungeons[areaId] ~= nil or part(areaId) ~= nil end
         QuestieLoader = { ImportModule = function(_, name) return name == "ZoneDB" and zoneDB or {} end }
     end
 
@@ -906,6 +919,308 @@ test("object finisher inside a dungeon points at the entrance", function()
     eq(pelts.target.name, "Altar", "object name")
     eq(pelts.target.mapId, 1413, "entrance map")
     check(pelts.target.dungeon, "flagged as dungeon")
+end)
+
+-- Pelts is handed in at an altar inside a dungeon whose entrance is in The
+-- Barrens. Every name, id and coordinate here is made up.
+local function DungeonScene()
+    Scene()
+    world.db.quests[1].finishedBy = { nil, { 70 } }
+    world.db.objects[70] = { name = "Altar", spawns = { [209] = { { -1, -1 } } } }
+    world.dungeons[209] = { { 17, 30, 30 } }
+    world.areaNames = { [209] = "Sand Maze" }
+end
+
+-- A table in the shape of the Dungeon Journal's, with one pin for Pelts on
+-- the second of two floors, both drawn on the game's own maps.
+local function Journal(quest)
+    world.journal = {
+        MAP_QUEST_PINS = { ["Sand Maze"] = {
+            { floor = 1, x = 0.5, y = 0.5, spots = { { name = "Chest", quests = {
+                { id = 1, acts = { "loot" } }, { id = 3, acts = { "start" } },
+            } } } },
+            { floor = 2, x = 0.8, y = 0.9, spots = { { name = "Altar", quests = {
+                quest or { id = 1, acts = { "start", "end" } },
+            } } } },
+        } },
+        DUNGEON_MAPS = { ["Sand Maze"] = { floors = { { uiMapID = 9001 }, { uiMapID = 9002 } } } },
+    }
+    world.mapNames = { [9001] = "Upper Maze", [9002] = "Lower Maze" }
+end
+
+local function Pelts(plan)
+    for _, quest in ipairs(plan.ready) do if quest.title == "Pelts" then return quest end end
+end
+
+test("a hand-in inside a dungeon says so and warns, without the journal", function()
+    DungeonScene()
+    local ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    local pelts = Pelts(ns.state.plan)
+    eq(pelts.target.dungeonArea, 209, "the target keeps the dungeon's own area")
+    eq(pelts.inside.name, "Sand Maze", "its name, from the game")
+    eq(pelts.inside.floor, nil, "no floor without the journal")
+    check(HasLabel(ns, "  Inside the dungeon: Sand Maze"), "the window names the dungeon")
+    check(HasLabel(ns, "  Enemies around: come with a group"), "and warns")
+    check(not HasLabel(ns, "  Floor: Lower Maze"), "no floor line")
+    eq(Pelts(ns.state.plan).target.mapId, 1413, "the arrow still leads to the entrance")
+
+    -- The other hand-ins have a place outside: nothing about a dungeon.
+    ns.Pin(1)
+    eq(ns.state.plan.ready[1].inside, nil, "a hand-in outside has no dungeon note")
+    check(not HasLabel(ns, "  Enemies around: come with a group"), "no warning under another quest")
+end)
+
+test("with the Dungeon Journal the floor of the hand-in is named", function()
+    DungeonScene()
+    Journal()
+    local ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    local inside = Pelts(ns.state.plan).inside
+    eq(inside.floor, 2, "second floor")
+    eq(inside.mapId, 9002, "its map in the game")
+    eq(inside.here, nil, "the player is not in the dungeon")
+    check(HasLabel(ns, "  Floor: Lower Maze"), "the floor by its name in the game")
+    check(HasLabel(ns, "  On the floor's map: in the south-east"), "and roughly where on its map")
+    check(not ChatHas("error"), "no error")
+
+    ns.UI.SetCompact(true)
+    check(HasLabel(ns, "  Inside the dungeon: Sand Maze"), "the small window says it too")
+    check(HasLabel(ns, "  Floor: Lower Maze"), "with the floor")
+end)
+
+test("in the dungeon, the window says whether the hand-in is on the player's floor", function()
+    DungeonScene()
+    Journal()
+    world.player = { map = 9001 }
+    world.inInstance = true
+    local ns = Load()
+    ns.Toggle()
+    eq(Pelts(ns.state.plan).inside.here, false, "on the other floor")
+    check(HasLabel(ns, "  Floor: Lower Maze (you are not on it)"), "said under the row, current or not")
+
+    -- Down the stairs: no event says so, the open window's tick sees it.
+    world.player.map = 9002
+    Advance(2)
+    eq(Pelts(ns.state.plan).inside.here, true, "on the same floor")
+    check(HasLabel(ns, "  Floor: Lower Maze (you are on it)"), "said so")
+    check(not ChatHas("error"), "no error")
+end)
+
+test("only a quest handed in at the pin counts, and its twin", function()
+    DungeonScene()
+    Journal({ id = 1, acts = { "start", "loot" } })
+    local ns = Load()
+    eq(Pelts(ns.Plan.Build()).inside.floor, nil, "a pin where the quest only starts is not its hand-in")
+
+    DungeonScene()
+    Journal({ id = 5001, acts = { "end" } })
+    world.journal.QUEST_TWINS = { [5001] = 1 }
+    ns = Load()
+    eq(Pelts(ns.Plan.Build()).inside.floor, 2, "the journal knows the quest under another id")
+end)
+
+test("a journal that draws its own maps gives the floor's number only", function()
+    DungeonScene()
+    Journal()
+    world.journal.DUNGEON_MAPS["Sand Maze"].floors = { { texture = "a" }, { texture = "b" } }
+    local ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    eq(Pelts(ns.state.plan).inside.mapId, nil, "no map of the game for that floor")
+    check(HasLabel(ns, "  Floor 2 of 2"), "the number of the floor")
+    check(not HasLabel(ns, "  On the floor's map: in the south-east"), "no place on a map the game does not have")
+
+    DungeonScene()
+    Journal()
+    world.journal.DUNGEON_MAPS = nil
+    ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    check(HasLabel(ns, "  Inside the dungeon: Sand Maze"), "no floors known: the dungeon only")
+    check(not HasLabel(ns, "  Floor 2 of 0"), "and no floor line")
+
+    -- A floor with no map of the game among floors that have one: nothing
+    -- is said about where the player stands.
+    DungeonScene()
+    Journal()
+    world.journal.DUNGEON_MAPS["Sand Maze"].floors = { { uiMapID = 9001 }, { texture = "b" } }
+    world.player = { map = 9001 }
+    ns = Load()
+    ns.Toggle()
+    eq(Pelts(ns.state.plan).inside.here, nil, "not known")
+    check(HasLabel(ns, "  Floor 2 of 2"), "the floor's number, with no word on the player's")
+
+    -- A pin on a floor the journal does not list.
+    DungeonScene()
+    Journal()
+    world.journal.MAP_QUEST_PINS["Sand Maze"][2].floor = 3
+    ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    check(not HasLabel(ns, "  Floor 3 of 2"), "no floor line for a floor that is not listed")
+end)
+
+test("the place on the floor's map is a third of it", function()
+    for _, case in ipairs({
+        { 0.35, 0.5, "in the centre" }, { 0.2, 0.5, "in the west" }, { 0.5, 0.2, "in the north" },
+        { 0.9, 0.1, "in the north-east" }, { 0.1, 0.9, "in the south-west" },
+    }) do
+        DungeonScene()
+        Journal()
+        world.journal.MAP_QUEST_PINS["Sand Maze"][2].x = case[1]
+        world.journal.MAP_QUEST_PINS["Sand Maze"][2].y = case[2]
+        local ns = Load()
+        ns.Toggle()
+        ns.Pin(1)
+        check(HasLabel(ns, "  On the floor's map: " .. case[3]), case[3])
+    end
+end)
+
+test("a journal that throws when read is read once", function()
+    DungeonScene()
+    local reads = 0
+    world.journal = {
+        MAP_QUEST_PINS = { ["Sand Maze"] = {} },
+        DUNGEON_MAPS = setmetatable({}, { __index = function() reads = reads + 1; error("moved") end }),
+    }
+    local ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    Advance(5)
+    eq(reads, 1, "not read again at every plan")
+    check(HasLabel(ns, "  Inside the dungeon: Sand Maze"), "the dungeon is still named")
+    check(not ChatHas("error"), "no error in the chat")
+    check(ns.Data.DebugDump().dungeon.journal.error:find("moved", 1, true), "the snapshot says why")
+end)
+
+test("a journal in another shape is ignored without an error", function()
+    for _, broken in ipairs({
+        { MAP_QUEST_PINS = "soon" },
+        { MAP_QUEST_PINS = { ["Sand Maze"] = 4 } },
+        { MAP_QUEST_PINS = { ["Sand Maze"] = { { spots = "x" }, 7, { spots = { { quests = { 3, { id = "1" } } } } } } } },
+        { MAP_QUEST_PINS = { ["Sand Maze"] = { { floor = "two", spots = { { quests = { { id = 1, acts = { "end" } } } } } } } },
+          DUNGEON_MAPS = { ["Sand Maze"] = { floors = 2 } }, QUEST_TWINS = { a = 1 } },
+    }) do
+        DungeonScene()
+        world.journal = broken
+        local ns = Load()
+        ns.Toggle()
+        ns.Pin(1)
+        check(HasLabel(ns, "  Inside the dungeon: Sand Maze"), "the dungeon is still named")
+        check(not ChatHas("error"), "no error")
+        eq(#world.errors, 0, "nothing reached the error handler")
+    end
+end)
+
+test("a hand-in outside keeps its place, whatever the journal says", function()
+    Scene()
+    Journal()
+    local ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    local pelts = Pelts(ns.state.plan)
+    eq(pelts.target.name, "Tanner", "the NPC outside")
+    eq(pelts.inside, nil, "no dungeon note")
+    check(not HasLabel(ns, "  Enemies around: come with a group"), "no warning")
+end)
+
+test("a quest with no place at all takes the journal's", function()
+    DungeonScene()
+    Journal()
+    world.db.objects[70] = nil
+    local ns = Load()
+    ns.Toggle()
+    local pelts = Pelts(ns.state.plan)
+    eq(pelts.target, nil, "the database has no place")
+    eq(pelts.inside.floor, 2, "the journal has the floor")
+    eq(pelts.inside.name, nil, "the dungeon's name is not known")
+    check(ns.state.plan.current ~= 1, "the arrow cannot point at it")
+    check(HasLabel(ns, "  Floor: Lower Maze"), "so its row says where it is without being the current one")
+end)
+
+test("in a dungeon whose floor the game does not give, each hand-in of a dungeon says where it is", function()
+    DungeonScene()
+    Journal()
+    local ns = Load()
+    ns.Toggle()
+    check(ns.state.plan.current ~= 1, "Pelts is not the current hand-in")
+    check(not HasLabel(ns, "  Floor: Lower Maze"), "outside, only the current hand-in has its notes")
+
+    world.inInstance = true
+    Advance(2)
+    eq(Pelts(ns.state.plan).inside.here, nil, "the game puts the player on no floor")
+    check(HasLabel(ns, "  Inside the dungeon: Sand Maze"), "the dungeon, under a row that is not the current one")
+    check(HasLabel(ns, "  Floor: Lower Maze"), "the floor, without a word on the player's")
+    check(HasLabel(ns, "  Enemies around: come with a group"), "the warning")
+
+    -- A battleground is an instance too.
+    world.instanceKind = "pvp"
+    Advance(2)
+    check(not HasLabel(ns, "  Floor: Lower Maze"), "not said in a battleground")
+    check(not ChatHas("error"), "no error")
+end)
+
+test("a hand-in filed under a part of a dungeon takes the dungeon's name", function()
+    DungeonScene()
+    world.db.objects[70].spawns = { [210] = { { -1, -1 } } }
+    world.dungeonParts = { [210] = 209 }
+    world.areaNames[210] = "The Vault"
+    local ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    local pelts = Pelts(ns.state.plan)
+    eq(pelts.target.dungeonArea, 210, "the area the database files it under")
+    eq(pelts.inside.name, "Sand Maze", "named after the dungeon, not after its part")
+    check(HasLabel(ns, "  Inside the dungeon: Sand Maze"), "in the window")
+
+    -- A dungeon inside an ordinary zone keeps its own name.
+    DungeonScene()
+    world.parentZones = { [209] = 17 }
+    ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    eq(Pelts(ns.state.plan).inside.name, "Sand Maze", "the zone around a dungeon is not its name")
+end)
+
+test("French: the hand-in inside a dungeon", function()
+    DungeonScene()
+    Journal()
+    world.locale = "frFR"
+    world.player = { map = 9001 }
+    local ns = Load()
+    ns.Toggle()
+    check(HasLabel(ns, "  Dans le donjon : Sand Maze"), "the dungeon")
+    check(HasLabel(ns, "  Étage : Lower Maze (tu n'y es pas)"), "the floor")
+    check(HasLabel(ns, "  Sur la carte de l'étage : au sud-est"), "the place")
+    check(HasLabel(ns, "  Ennemis autour : viens en groupe"), "the warning")
+end)
+
+test("the snapshot records the dungeon, the floor and the journal", function()
+    DungeonScene()
+    Journal()
+    world.player = { map = 9001 }
+    world.inInstance = true
+    local ns = Load()
+    local dump = ns.Data.DebugDump()
+    eq(dump.dungeon.inInstance[1], true, "in an instance")
+    eq(dump.dungeon.inInstance[2], "party", "of which kind")
+    eq(dump.dungeon.map, 9001, "the map the game puts the player on")
+    eq(dump.dungeon.mapName, "Upper Maze", "and its name")
+    check(dump.dungeon.journal.found, "the journal is there")
+    eq(dump.dungeon.journal.pins, 1, "with one hand-in placed")
+    local entry
+    for _, quest in ipairs(dump.quests) do if quest.id == 1 then entry = quest end end
+    eq(entry.inside.mapId, 9002, "the quest's floor")
+    eq(entry.target.dungeonArea, 209, "and the dungeon's area")
+
+    DungeonScene()
+    ns = Load()
+    dump = ns.Data.DebugDump()
+    check(not dump.dungeon.journal.found, "no journal: said so")
+    eq(dump.dungeon.journal.pins, 0, "no pin")
 end)
 
 test("another continent sorts after known distances", function()
