@@ -995,8 +995,9 @@ test("in the dungeon, the window says whether the hand-in is on the player's flo
     eq(Pelts(ns.state.plan).inside.here, false, "on the other floor")
     check(HasLabel(ns, "  Floor: Lower Maze (you are not on it)"), "said under the row, current or not")
 
+    -- Down the stairs: no event says so, the open window's tick sees it.
     world.player.map = 9002
-    ns.Refresh()
+    Advance(2)
     eq(Pelts(ns.state.plan).inside.here, true, "on the same floor")
     check(HasLabel(ns, "  Floor: Lower Maze (you are on it)"), "said so")
     check(not ChatHas("error"), "no error")
@@ -1034,6 +1035,59 @@ test("a journal that draws its own maps gives the floor's number only", function
     ns.Pin(1)
     check(HasLabel(ns, "  Inside the dungeon: Sand Maze"), "no floors known: the dungeon only")
     check(not HasLabel(ns, "  Floor 2 of 0"), "and no floor line")
+
+    -- A floor with no map of the game among floors that have one: nothing
+    -- is said about where the player stands.
+    DungeonScene()
+    Journal()
+    world.journal.DUNGEON_MAPS["Sand Maze"].floors = { { uiMapID = 9001 }, { texture = "b" } }
+    world.player = { map = 9001 }
+    ns = Load()
+    ns.Toggle()
+    eq(Pelts(ns.state.plan).inside.here, nil, "not known")
+    check(HasLabel(ns, "  Floor 2 of 2"), "the floor's number, with no word on the player's")
+
+    -- A pin on a floor the journal does not list.
+    DungeonScene()
+    Journal()
+    world.journal.MAP_QUEST_PINS["Sand Maze"][2].floor = 3
+    ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    check(not HasLabel(ns, "  Floor 3 of 2"), "no floor line for a floor that is not listed")
+end)
+
+test("the place on the floor's map is a third of it", function()
+    for _, case in ipairs({
+        { 0.35, 0.5, "in the centre" }, { 0.2, 0.5, "in the west" }, { 0.5, 0.2, "in the north" },
+        { 0.9, 0.1, "in the north-east" }, { 0.1, 0.9, "in the south-west" },
+    }) do
+        DungeonScene()
+        Journal()
+        world.journal.MAP_QUEST_PINS["Sand Maze"][2].x = case[1]
+        world.journal.MAP_QUEST_PINS["Sand Maze"][2].y = case[2]
+        local ns = Load()
+        ns.Toggle()
+        ns.Pin(1)
+        check(HasLabel(ns, "  On the floor's map: " .. case[3]), case[3])
+    end
+end)
+
+test("a journal that throws when read is read once", function()
+    DungeonScene()
+    local reads = 0
+    world.journal = {
+        MAP_QUEST_PINS = { ["Sand Maze"] = {} },
+        DUNGEON_MAPS = setmetatable({}, { __index = function() reads = reads + 1; error("moved") end }),
+    }
+    local ns = Load()
+    ns.Toggle()
+    ns.Pin(1)
+    Advance(5)
+    eq(reads, 1, "not read again at every plan")
+    check(HasLabel(ns, "  Inside the dungeon: Sand Maze"), "the dungeon is still named")
+    check(not ChatHas("error"), "no error in the chat")
+    check(ns.Data.DebugDump().dungeon.journal.error:find("moved", 1, true), "the snapshot says why")
 end)
 
 test("a journal in another shape is ignored without an error", function()
