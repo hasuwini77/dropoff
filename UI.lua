@@ -467,7 +467,7 @@ function UI.Lines(plan, compact)
         if not place then return end
         note("  " .. (place.name and L.INSIDE_NAMED:format(place.name) or L.INSIDE), WHITE)
         local floor = place.floorName
-        if not floor and (place.floorCount or 0) > 1 then
+        if not floor and (place.floorCount or 0) > 1 and place.floor <= place.floorCount then
             floor = L.INSIDE_FLOOR_NUMBER:format(place.floor, place.floorCount)
         elseif floor then
             floor = L.INSIDE_FLOOR:format(floor)
@@ -478,8 +478,8 @@ function UI.Lines(plan, compact)
             note("  " .. floor, place.here == false and WARN or SOFT)
         end
         if place.mapId and place.x and place.y then
-            local across = place.x < 0.4 and "w" or place.x > 0.6 and "e" or ""
-            local down = place.y < 0.4 and "n" or place.y > 0.6 and "s" or ""
+            local across = place.x < 1 / 3 and "w" or place.x > 2 / 3 and "e" or ""
+            local down = place.y < 1 / 3 and "n" or place.y > 2 / 3 and "s" or ""
             local spot = L.SPOT[down .. across] or L.SPOT.c
             note("  " .. L.INSIDE_SPOT:format(spot), SOFT)
         end
