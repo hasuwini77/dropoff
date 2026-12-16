@@ -53,6 +53,29 @@ It learns which flight paths your character knows the first time you open a flig
 
 Click a row to head there first. Click it again to go back to nearest first. The map icon at the right of a row heads there too and opens the world map on the hand-in zone; it never unpins. Drag the window to move it.
 
+## For other addons
+
+`DropOffAPI` leads the player to a place of your choice, with DropOff's window closed. One trip leads at a time: a click on a hand-in in DropOff ends yours.
+
+```lua
+local api = DropOffAPI
+if api and api.major == 1 then
+    local taken = api.Guide({
+        owner = "YourAddon",
+        mapId = 1422, x = 0.698, y = 0.76,      -- uiMapId, 0..1 on that map
+        name = "Scholomance",                   -- "Go to Scholomance", the last step
+        title = "Scholomance: a belt",          -- the arrow's text at the end of the trip
+        onUpdate = function() end,              -- the steps changed, or the trip ended
+    })
+    -- false: no way there from here, show the place your own way.
+    local trip = api.State("YourAddon")         -- nil once the trip is over
+    -- trip.steps = { "Fly to ...", ... }, trip.current, trip.seconds, trip.time
+    api.Stop("YourAddon")
+end
+```
+
+Add `## OptionalDeps: DropOff` to your TOC.
+
 ## Reporting a wrong list
 
 1. Type `/dropoff debug`, then `/reload`.

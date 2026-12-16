@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Another addon can ask DropOff for a trip (`DropOffAPI`, see the README): the steps, the arrow and the line on the map, with DropOff's window closed. GearPath uses it to lead to a gear piece. A click on a hand-in takes the arrow back. Nothing changes when no addon asks. Not yet checked in game.
+- New file: quit the game and start it again after this update, `/reload` is not enough.
 - A hand-in inside a dungeon says so under its row, with the dungeon's name: "Inside the dungeon: Blackrock Depths" (French: "Dans le donjon : ..."), and warns "Enemies around: come with a group". The arrow still leads to the entrance. Once you are in a dungeon, every hand-in of a dungeon has these lines under its row, not only the one the arrow points at.
 - With the Dungeon Journal addon installed, DropOff also names the floor of the hand-in ("Floor: Shadowforge City"), says roughly where it is on that floor's map ("in the south-east"), and, once you are in the dungeon, whether you are on that floor. The journal's data is read in game, none of it is in DropOff. One pin of the journal serves the NPCs around it, so the place is a third of the map, not a point. It names a floor, not a height: an NPC on a ledge of the same floor is not told apart.
 - `/dropoff debug` records what the game says inside a dungeon (instance, map of the floor) and what the Dungeon Journal gave for each quest.
