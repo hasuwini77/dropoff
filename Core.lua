@@ -116,8 +116,8 @@ end
 
 -- Where the arrow points for this quest and what it says: the next place of
 -- the trip when it has several legs (a flight master, a dock), else the
--- hand-in itself.
-local function NextStop(quest, label, carried)
+-- hand-in itself. A trip another addon asked for (Guest.lua) comes here too.
+function ns.NextStop(quest, label, carried)
     local legs = quest.target.legs
     local first = legs and ns.Route.FirstLeg(legs, carried)
     -- On a walk with a real path the arrow goes from turn to turn, round
@@ -126,8 +126,8 @@ local function NextStop(quest, label, carried)
     if turn then
         local mapId, x, y = ns.Geo.Place(turn.continent, turn.x, turn.y)
         if mapId then
-            return { mapId = mapId, x = x, y = y }, ns.Route.StepText(legs, first, quest.target.name, true),
-                quest.target, label
+            return { mapId = mapId, x = x, y = y },
+                ns.Route.StepText(legs, first, quest.target.name, true, quest.isPlace), quest.target, label
         end
     end
     if first and #legs > 1 and not legs[first].final then
@@ -135,14 +135,26 @@ local function NextStop(quest, label, carried)
         local mapId, x, y = ns.Geo.Place(place.continent, place.x, place.y)
         if mapId then
             -- The hand-in keeps a pin of its own while the arrow is on a stop.
-            return { mapId = mapId, x = x, y = y }, ns.Route.StepText(legs, first, quest.target.name, true),
-                quest.target, label
+            return { mapId = mapId, x = x, y = y },
+                ns.Route.StepText(legs, first, quest.target.name, true, quest.isPlace), quest.target, label
         end
     end
     return quest.target, label
 end
 
+-- Does another addon's trip have the arrow? (ns.Guest is missing after an
+-- update followed by /reload, like ns.Walk below.)
+local function GuestLeads()
+    return ns.Guest ~= nil and ns.Guest.Active()
+end
+
 local function UpdateGuidance(plan, carried)
+    if GuestLeads() then
+        plan.current = nil
+        ns.state.announcedQuest = nil
+        ns.state.hadTarget = false
+        return
+    end
     local quest = PickTarget(plan)
     plan.current = quest and quest.id or nil
     -- The real walks of this trip only, and after the list was put in order:
@@ -153,7 +165,7 @@ local function UpdateGuidance(plan, carried)
     if not carried and ns.Walk then ns.Walk.Use(quest and quest.target) end
     if quest then
         local label = quest.target.name and (quest.title .. " (" .. quest.target.name .. ")") or quest.title
-        ns.Nav.Set(NextStop(quest, label, carried))
+        ns.Nav.Set(ns.NextStop(quest, label, carried))
         ns.Trail.Show(quest.target.legs)
         local now = Now()
         if ns.state.announcedQuest ~= quest.id and now - ns.state.lastAnnounce >= ANNOUNCE_EVERY then
@@ -209,26 +221,27 @@ local function OnRide()
     return lastRiding
 end
 
--- "fly" or "ride" while something carries the player along a leg of the
--- current trip, else nil.
-local function Carried()
+-- "fly" or "ride" while something carries the player along a leg of the trip
+-- `legs`, else nil.
+function ns.Carried(legs)
     local carried
     if OnFlight() then
         carried, lastSpot, lastRiding = "fly", nil, false
     elseif OnRide() then
         carried = "ride"
     end
+    if not carried or not ns.Route.FirstLeg(legs, carried) then return nil end
+    -- Speed alone is not proof of a crossing: the trip must have been at its
+    -- dock when it was planned.
+    if carried == "ride" and not ns.Route.AtCrossing(legs) then return nil end
+    return carried
+end
+
+-- The legs of the trip to the current hand-in, if any.
+local function CurrentLegs()
     local plan = ns.state.plan
-    if not carried or not plan then return nil end
-    for _, quest in ipairs(plan.ready) do
-        if quest.id == plan.current then
-            local legs = quest.target and quest.target.legs
-            if not ns.Route.FirstLeg(legs, carried) then return nil end
-            -- Speed alone is not proof of a crossing: the trip must have been
-            -- at its dock when it was planned.
-            if carried == "ride" and not ns.Route.AtCrossing(legs) then return nil end
-            return carried
-        end
+    for _, quest in ipairs(plan and plan.ready or {}) do
+        if quest.id == plan.current then return quest.target and quest.target.legs end
     end
     return nil
 end
@@ -238,14 +251,13 @@ end
 -- open map and nothing else. It never targets an NPC and never moves the player.
 -- The legs of the trip auto-flight may act on, or nil when it must not act.
 local function AutoFlyLegs()
-    if not DropOffDB.autoFly or not ns.IsOpen() then return nil end
+    if not DropOffDB.autoFly then return nil end
     if ns.Try(IsShiftKeyDown) then return nil end
+    if GuestLeads() then return ns.Guest.Legs() end
+    if not ns.IsOpen() then return nil end
     local plan = ns.state.plan
     if not plan or plan.carried then return nil end
-    for _, quest in ipairs(plan.ready) do
-        if quest.id == plan.current then return quest.target and quest.target.legs end
-    end
-    return nil
+    return CurrentLegs()
 end
 
 -- The taxi line of a flight master's talk window ("I need a ride"): its
@@ -306,7 +318,7 @@ function ns.Refresh()
     -- While a flight or a crossing carries the player, the trip is the one
     -- chosen before boarding: planning from mid-air or mid-sea would send the
     -- player back to where they left.
-    local carried = Carried()
+    local carried = ns.Carried(CurrentLegs())
     local ok, plan = true, ns.state.plan
     if not carried then ok, plan = pcall(ns.Plan.Build) end
     if not ok then
@@ -337,6 +349,32 @@ function ns.Refresh()
     return plan
 end
 
+-- One tick: the window's list when it is open, and the trip another addon
+-- asked for, which does without the window.
+function ns.Tick()
+    if ns.IsOpen() then ns.Refresh() end
+    if GuestLeads() then
+        local ok, err = pcall(ns.Guest.Update)
+        if not ok then
+            ns.Log("guest trip error: %s", tostring(err))
+            -- A trip that cannot be followed is given back, not left stuck.
+            pcall(ns.Guest.End)
+        end
+    end
+end
+
+-- The tick runs while something is guided: the window is open, or another
+-- addon's trip is under way.
+function ns.Ticking()
+    local wanted = ns.IsOpen() or GuestLeads()
+    if wanted and not ticker and C_Timer.NewTicker then
+        ticker = C_Timer.NewTicker(TICK, ns.Tick)
+    elseif not wanted and ticker then
+        ticker:Cancel()
+        ticker = nil
+    end
+end
+
 function ns.RequestRefresh(delay)
     if pending then return end
     pending = true
@@ -353,16 +391,19 @@ end
 -- Called by the window's OnShow / OnHide, so the X button and /dropoff agree.
 function ns.OnShown()
     DropOffCharDB.open = true
-    if not ticker and C_Timer.NewTicker then ticker = C_Timer.NewTicker(TICK, ns.Refresh) end
+    ns.Ticking()
     ns.Refresh()
 end
 
 function ns.OnHidden()
     DropOffCharDB.open = false
-    if ticker then ticker:Cancel(); ticker = nil end
-    if ns.Walk then ns.Walk.Stop() end
-    ns.Nav.Clear()
-    ns.Trail.Clear()
+    ns.Ticking()
+    -- Another addon's trip goes on without the window.
+    if not GuestLeads() then
+        if ns.Walk then ns.Walk.Stop() end
+        ns.Nav.Clear()
+        ns.Trail.Clear()
+    end
     ns.state.pinned = nil
     ns.state.announcedQuest = nil
     ns.state.hadTarget = false
@@ -379,6 +420,11 @@ function ns.ToggleCompact()
 end
 
 function ns.Pin(questID)
+    -- The player's own choice wins over another addon's trip.
+    if GuestLeads() then
+        ns.Guest.End()
+        ns.state.pinned = nil
+    end
     ns.state.pinned = ns.state.pinned ~= questID and questID or nil
     ns.Refresh()
 end
@@ -420,6 +466,7 @@ end
 
 -- The map button on a row: head there first and open the world map on it.
 function ns.ShowOnMap(questID)
+    if GuestLeads() then ns.Guest.End() end
     ns.state.pinned = questID
     local plan = ns.Refresh()
     for _, quest in ipairs(plan and plan.ready or {}) do

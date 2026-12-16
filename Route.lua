@@ -467,8 +467,9 @@ end
 
 -- One line telling the player what to do for leg `index` of `legs`.
 -- `who` is the name of the hand-in, for the last leg. `bare` leaves out the
--- walking distance, for a text that must not change at every step.
-function Route.StepText(legs, index, who, bare)
+-- walking distance, for a text that must not change at every step. `isPlace`:
+-- the trip ends at a place (a dungeon), not at somebody.
+function Route.StepText(legs, index, who, bare, isPlace)
     local L = ns.L
     local leg = legs[index]
     local text
@@ -477,7 +478,7 @@ function Route.StepText(legs, index, who, bare)
     elseif RIDE[leg.kind] then
         text = Named("STEP_RIDE_" .. RIDE[leg.kind], DockName(leg.to))
     elseif leg.final then
-        text = Named("STEP_HAND_IN", who)
+        text = Named(isPlace and "STEP_ARRIVE" or "STEP_HAND_IN", who)
     elseif leg.to.node then
         text = Named("STEP_TO_FLIGHT", Short(Route.NodeName(leg.to.node)))
     elseif leg.to.pass then

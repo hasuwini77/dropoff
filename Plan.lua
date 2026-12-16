@@ -21,10 +21,12 @@ local function Better(a, b)
 end
 
 -- The trip to a place: seconds and legs, when the travel network reaches it.
+-- From where the last pass (Route.Begin) put the player.
 local function Trip(place)
     local gx, gy, continent = Geo.World(place.mapId, place.x, place.y)
     if gx then place.eta, place.legs = Route.To(gx, gy, continent, place.mapId) end
 end
+Plan.Trip = Trip
 
 -- QuestieDB's Forever database still names, for a few quests, the finisher
 -- of another version of the game beside the Forever one, and the nearest of
