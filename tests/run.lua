@@ -5115,5 +5115,148 @@ end)
 
 ---------------------------------------------------------------------------
 
+---------------------------------------------------------------------------
+-- A trip another addon asks for (Guest.lua, DropOffAPI)
+---------------------------------------------------------------------------
+
+-- Scholomance-like: a place on the other continent, asked from Hammerfall.
+local function AskedPlace(extra)
+    local x, y = OnMap(1440, 3340, 1010)
+    local place = { owner = "GearPath", mapId = 1440, x = x, y = y, name = "Somewhere", title = "Somewhere: a belt" }
+    for key, value in pairs(extra or {}) do place[key] = value end
+    return place
+end
+
+-- The first error line about a guest's trip in the log.
+local function GuestErrors()
+    for _, line in ipairs(DropOffDB.log) do
+        if line:find("guest", 1, true) then return line end
+    end
+    return nil
+end
+
+test("another addon's trip runs with the window closed", function()
+    TravelScene()
+    local ns = Load()
+    local updates = 0
+    eq(DropOffAPI.major, 1, "the version of the API")
+    eq(DropOffAPI.State("GearPath"), nil, "no trip yet")
+    check(DropOffAPI.Guide(AskedPlace({ onUpdate = function() updates = updates + 1 end })), "taken")
+    check(not ns.IsOpen(), "the window stays closed")
+    eq(updates, 1, "told once of the first steps")
+    local state = DropOffAPI.State("GearPath")
+    eq(state.steps[1], "Fly to Undercity", "the first step")
+    check(state.steps[#state.steps]:find("^Go to Somewhere"), "the last one is the place: " .. state.steps[#state.steps])
+    check(state.time:find("min"), "with a time")
+    eq(DropOffAPI.State("Other"), nil, "nobody else's")
+    eq(world.arrow.title, "Fly to Undercity", "the arrow is on the first stop")
+    eq(#LiveWaypoints(), 2, "and the place keeps a pin")
+    -- It follows the player without the window.
+    world.player.x, world.player.y = OnMap(1417, HAMMERFALL[1] - 200, HAMMERFALL[2])
+    Advance(2)
+    check(DropOffAPI.State("GearPath").steps[1]:find("Go to the flight master: Hammerfall", 1, true), "planned again")
+    check(updates > 1, "and told")
+    check(DropOffAPI.Stop("Other") == false, "only its owner ends it")
+    check(DropOffAPI.Stop("GearPath"), "ended")
+    eq(#LiveWaypoints(), 0, "no waypoint left")
+    eq(DropOffAPI.State("GearPath"), nil, "no trip left")
+    local told = updates
+    Advance(5)
+    eq(updates, told, "and no tick")
+    eq(GuestErrors(), nil, "no error")
+end)
+
+test("the window shows the hand-ins without taking the arrow, a click takes it back", function()
+    TravelScene()
+    local ns = Load()
+    local updates = 0
+    DropOffAPI.Guide(AskedPlace({ name = "The dungeon", onUpdate = function() updates = updates + 1 end }))
+    ns.Toggle()
+    check(ns.IsOpen(), "window open")
+    eq(ns.state.plan.current, nil, "no hand-in has the arrow")
+    check(HasText(LabelTexts(ns), "The arrow leads to: The dungeon"), "the window says who has it")
+    check(DropOffAPI.State("GearPath"), "the trip goes on")
+    ns.Toggle()
+    check(DropOffAPI.State("GearPath"), "also once the window is closed again")
+    check(#LiveWaypoints() > 0, "with its waypoints")
+    ns.Toggle()
+    local before = updates
+    ns.Pin(1)
+    eq(DropOffAPI.State("GearPath"), nil, "a click on a hand-in ends the guest's trip")
+    eq(updates, before + 1, "and its addon is told")
+    eq(ns.state.plan.current, 1, "the hand-in has the arrow")
+    check(DropOffAPI.Guide(AskedPlace()), "asked again")
+    eq(ns.state.plan.current, nil, "the guest leads again")
+    DropOffAPI.Stop("GearPath")
+    eq(ns.state.plan.current, 1, "stopped with the window open: back to the hand-in")
+end)
+
+test("a place DropOff cannot lead to is refused", function()
+    TravelScene()
+    local ns = Load()
+    for _, bad in ipairs({ false, {}, { owner = "x" }, { owner = "x", mapId = 1440, x = 69, y = 70 } }) do
+        eq(DropOffAPI.Guide(bad), false, "not a place")
+    end
+    eq(DropOffAPI.Guide(AskedPlace({ mapId = 99999 })), false, "a map nobody knows")
+    eq(#LiveWaypoints(), 0, "nothing placed")
+    -- A refused place leaves the trip under way alone.
+    check(DropOffAPI.Guide(AskedPlace()), "a good one")
+    eq(DropOffAPI.Guide(AskedPlace({ mapId = 99999 })), false, "then a bad one")
+    check(DropOffAPI.State("GearPath"), "the good one goes on")
+    -- Inside a dungeon the game gives no position: the last trip stands.
+    local steps = #DropOffAPI.State("GearPath").steps
+    world.player = nil
+    Advance(5)
+    eq(DropOffAPI.State("GearPath") and #DropOffAPI.State("GearPath").steps, steps, "kept without a position")
+    eq(GuestErrors(), nil, "no error")
+    check(ns ~= nil, "loaded")
+end)
+
+test("on a flight, another addon's trip is the one made before boarding", function()
+    TravelScene()
+    Load()
+    DropOffAPI.Guide(AskedPlace())
+    local steps = DropOffAPI.State("GearPath").steps
+    world.onTaxi = true
+    world.player.x, world.player.y = OnMap(1417, HAMMERFALL[1] + 700, HAMMERFALL[2] + 500)
+    Advance(3)
+    local now = DropOffAPI.State("GearPath").steps
+    eq(now[1], steps[1], "still the flight")
+    eq(#now, #steps, "and what follows it")
+    eq(world.arrow.title, "Fly to Undercity", "the arrow is on where it lands")
+end)
+
+test("auto-flight follows another addon's trip too, with the window closed", function()
+    TravelScene()
+    local ns = Load()
+    DropOffDB.autoFly = true
+    world.taxiNodes = { { nodeID = 17, state = 0 }, { nodeID = 13, state = 1 } }
+    world.slots = { { "Hammerfall, Arathi", "CURRENT" }, { "Tarren Mill, Hillsbrad", "REACHABLE" } }
+    world.taken = {}
+    Fire(ns, "TAXIMAP_OPENED")
+    eq(#world.taken, 0, "nothing without a trip")
+    DropOffAPI.Guide(AskedPlace())
+    Fire(ns, "TAXIMAP_OPENED")
+    eq(world.taken[1], 2, "the flight of the trip")
+end)
+
+test("an error in the other addon's code stays out of DropOff", function()
+    TravelScene()
+    local ns = Load()
+    check(DropOffAPI.Guide(AskedPlace({ onUpdate = function() error("not mine") end })), "the trip runs")
+    check(DropOffAPI.State("GearPath"), "and goes on")
+    check(GuestErrors() and GuestErrors():find("guest GearPath", 1, true), "logged under its name")
+    check(not ns.IsOpen(), "no window")
+end)
+
+test("a trip to a place reads well in French", function()
+    TravelScene()
+    world.locale = "frFR"
+    Load()
+    DropOffAPI.Guide(AskedPlace({ name = "Scholomance" }))
+    local steps = DropOffAPI.State("GearPath").steps
+    check(steps[#steps]:find("^Rejoins Scholomance"), "the last step: " .. steps[#steps])
+end)
+
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

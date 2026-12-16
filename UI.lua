@@ -511,6 +511,10 @@ function UI.Lines(plan, compact)
         hints[#hints + 1] = L.TIP_SKIP
     end
 
+    -- Another addon's trip has the arrow: say where to, and how to take it back.
+    local guest = ns.Guest and ns.Guest.Name()
+    if guest then note(L.GUEST_LEADS:format(guest), GOLD) end
+
     if compact then
         -- Quests the log hides are said in both sizes: without it the small
         -- window would claim there is nothing to turn in.

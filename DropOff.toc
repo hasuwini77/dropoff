@@ -31,6 +31,7 @@ Walk.lua
 Plan.lua
 Nav.lua
 Trail.lua
+Guest.lua
 UI.lua
 MinimapButton.lua
 Welcome.lua
