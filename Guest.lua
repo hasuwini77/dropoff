@@ -13,11 +13,18 @@ ns.Guest = Guest
 
 local guest     -- { owner, title, target = { mapId, x, y, name, eta, legs }, onUpdate, carried, told }
 
+-- Tells the addon that asked, once DropOff is done with what it is doing:
+-- never in the middle of a click on a hand-in, nor before Guide returned.
 local function Tell(asked)
-    if type(asked.onUpdate) ~= "function" then return end
-    -- Another addon's code: its error is its own, and stays out of ours.
-    local ok, err = pcall(asked.onUpdate)
-    if not ok then ns.Log("guest %s: %s", tostring(asked.owner), tostring(err)) end
+    if type(asked.onUpdate) ~= "function" or asked.telling then return end
+    asked.telling = true
+    C_Timer.After(0, function()
+        asked.telling = nil
+        if asked.dropped then return end
+        -- Another addon's code: its error is its own, and stays out of ours.
+        local ok, err = pcall(asked.onUpdate)
+        if not ok then ns.Log("guest %s: %s", tostring(asked.owner), tostring(err)) end
+    end)
 end
 
 function Guest.Active()
@@ -60,7 +67,9 @@ local function PlanTrip(asked)
     return true
 end
 
--- Plans again, moves the arrow and the line. Called at every tick.
+-- Plans again, moves the arrow and the line. Called at every tick. The trip
+-- holds at its end and where there is no way to plan: inside the dungeon it
+-- leads to, the way back to the door is wanted again after a wipe.
 function Guest.Update()
     local asked = guest
     if not asked then return end
@@ -83,6 +92,7 @@ function Guest.End(quiet)
     local asked = guest
     if not asked then return end
     guest = nil
+    asked.dropped = quiet
     if ns.Walk then ns.Walk.Stop() end
     ns.Nav.Clear()
     ns.Trail.Clear()
@@ -104,8 +114,9 @@ end
 
 -- Leads the player to a place: { owner = "YourAddon", mapId = uiMapId,
 -- x, y = 0..1 on that map, name = "Scholomance", title = the arrow's text
--- at the end of the trip, onUpdate = function called when the steps changed
--- or the trip ended }. Returns true when the trip is under way; false when
+-- at the end of the trip, onUpdate = function called just after the steps
+-- changed or DropOff let go of the trip }. The trip holds on arrival, until
+-- its owner calls Stop. Returns true when the trip is under way; false when
 -- DropOff has no way there, so that the caller shows the place its own way.
 -- Another call takes the place of the trip before it.
 function API.Guide(place)
@@ -126,7 +137,11 @@ function API.Guide(place)
     if not ok or not found then return false end
     local before = guest
     guest = asked
-    if before and before.owner ~= asked.owner then Tell(before) end
+    if before and before.owner == asked.owner then
+        before.dropped = true
+    elseif before then
+        Tell(before)
+    end
     ns.Ticking()
     ns.Tick()
     return guest == asked
@@ -142,7 +157,8 @@ function API.Stop(owner)
 end
 
 -- The trip `owner` asked for: { steps = { "Fly to ...", ... }, current = the
--- step to do now, seconds, time = "about 8 min" }. Nil when it is over.
+-- step to do now, seconds, time = "about 8 min" }. The time is the one of the
+-- last plan: it stands still on a flight or a boat. Nil when it is over.
 function API.State(owner)
     if not guest or guest.owner ~= owner or not guest.target.legs then return nil end
     local seconds = guest.target.eta

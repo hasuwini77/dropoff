@@ -152,6 +152,7 @@ local function UpdateGuidance(plan, carried)
     if GuestLeads() then
         plan.current = nil
         ns.state.announcedQuest = nil
+        ns.state.hadTarget = false
         return
     end
     local quest = PickTarget(plan)
